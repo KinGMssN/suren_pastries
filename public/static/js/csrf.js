@@ -25,6 +25,19 @@
     const headers = new Headers(typeof input !== 'string' ? input.headers : undefined);
     new Headers(init.headers || {}).forEach((value, key) => headers.set(key, value));
     headers.set('X-CSRFToken', token);
-    return nativeFetch(input, { ...init, headers });
+    let body = init.body;
+    const captchaRequired = document.querySelector('meta[name="captcha-enabled"]');
+    if (captchaRequired && url.pathname === '/api/checkout' ||
+        captchaRequired && ['/api/customer/login', '/api/customer/signup'].includes(url.pathname)) {
+      const responseToken = document.querySelector('input[name="cf-turnstile-response"]')?.value;
+      if (body && responseToken && (headers.get('Content-Type') || '').includes('application/json')) {
+        try {
+          const data = JSON.parse(body);
+          data.captcha_token = responseToken;
+          body = JSON.stringify(data);
+        } catch (_error) { /* Let the API return its normal JSON validation error. */ }
+      }
+    }
+    return nativeFetch(input, { ...init, headers, body });
   };
 })();

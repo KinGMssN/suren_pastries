@@ -92,6 +92,45 @@ async function customerSignup(event) {
   }
 }
 
+async function requestCustomerPasswordReset(event) {
+  event.preventDefault();
+  const status = document.getElementById('password-reset-status');
+  status.textContent = 'Requesting a reset code…';
+  try {
+    const response = await customerFetch('/api/customer/password-reset/request', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: document.getElementById('reset-phone').value.trim() }),
+    });
+    const data = await readCustomerResponse(response);
+    if (!response.ok || !data.ok) throw new Error(data.error || 'Could not send a reset code.');
+    status.textContent = data.message;
+  } catch (error) {
+    status.textContent = error.message || 'Could not send a reset code.';
+  }
+}
+
+async function confirmCustomerPasswordReset(event) {
+  event.preventDefault();
+  const status = document.getElementById('password-reset-status');
+  status.textContent = 'Updating password…';
+  try {
+    const response = await customerFetch('/api/customer/password-reset/confirm', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        phone: document.getElementById('reset-phone').value.trim(),
+        code: document.getElementById('reset-code').value.trim(),
+        new_password: document.getElementById('reset-new-password').value,
+      }),
+    });
+    const data = await readCustomerResponse(response);
+    if (!response.ok || !data.ok) throw new Error(data.error || 'Could not update your password.');
+    status.textContent = data.message;
+    document.getElementById('password-reset-confirm-form').reset();
+  } catch (error) {
+    status.textContent = error.message || 'Could not update your password.';
+  }
+}
+
 async function customerLogout() {
   try {
     const res = await customerFetch('/api/customer/logout', { method: 'POST' });
@@ -264,6 +303,11 @@ document.addEventListener('click', (e) => {
   if (!el) return;
   const id = el.dataset.id ? parseInt(el.dataset.id, 10) : null;
   switch (el.dataset.action) {
+    case 'toggle-password-reset': {
+      const panel = document.getElementById('password-reset-panel');
+      if (panel) panel.hidden = !panel.hidden;
+      break;
+    }
     case 'logout': customerLogout(); break;
     case 'delete-account': deleteCustomerAccount(); break;
     case 'set-default-address': setDefaultAddress(id); break;
@@ -275,6 +319,8 @@ document.addEventListener('click', (e) => {
 document.addEventListener('submit', (e) => {
   if (e.target.id === 'login-form') customerLogin(e);
   if (e.target.id === 'signup-form') customerSignup(e);
+  if (e.target.id === 'password-reset-request-form') requestCustomerPasswordReset(e);
+  if (e.target.id === 'password-reset-confirm-form') confirmCustomerPasswordReset(e);
   if (e.target.id === 'add-address-form') addAddress(e);
 });
 

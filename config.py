@@ -118,6 +118,16 @@ class Config:
     if IS_PRODUCTION and IMAGE_STORAGE == "local":
         raise RuntimeError("Production requires IMAGE_STORAGE=vercel-blob; local filesystem uploads are not persistent.")
     SENTRY_DSN = os.environ.get("SENTRY_DSN", "")
+    CAPTCHA_ENABLED = os.environ.get("CAPTCHA_ENABLED", "0").lower() in {"1", "true", "yes"}
+    TURNSTILE_SITE_KEY = os.environ.get("TURNSTILE_SITE_KEY", "")
+    TURNSTILE_SECRET_KEY = os.environ.get("TURNSTILE_SECRET_KEY", "")
+    TURNSTILE_TIMEOUT_SECONDS = float(os.environ.get("TURNSTILE_TIMEOUT_SECONDS", "5"))
+    PASSWORD_RESET_SMS_ACCOUNT_SID = os.environ.get("PASSWORD_RESET_SMS_ACCOUNT_SID", "")
+    PASSWORD_RESET_SMS_AUTH_TOKEN = os.environ.get("PASSWORD_RESET_SMS_AUTH_TOKEN", "")
+    PASSWORD_RESET_SMS_FROM = os.environ.get("PASSWORD_RESET_SMS_FROM", "")
+    PASSWORD_RESET_SMS_TIMEOUT_SECONDS = float(os.environ.get("PASSWORD_RESET_SMS_TIMEOUT_SECONDS", "5"))
+    if CAPTCHA_ENABLED and (not TURNSTILE_SITE_KEY or not TURNSTILE_SECRET_KEY):
+        raise RuntimeError("CAPTCHA_ENABLED requires TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY.")
 
     # Business rules (also editable at runtime via the Admin > Content tab,
     # these are just the fallback defaults used to first seed the database)

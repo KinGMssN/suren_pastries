@@ -38,7 +38,7 @@ def store_image_data_uri(data_uri):
     data = output.getvalue()
     digest = hashlib.sha256(data).hexdigest()[:24]
     filename = f"{digest}-{secrets.token_hex(4)}.webp"
-    backend = current_app.config.get("IMAGE_STORAGE", "local").lower()
+    backend = (current_app.config.get("IMAGE_STORAGE") or "local").lower()
     if backend == "local":
         folder = Path(current_app.config.get("IMAGE_STORAGE_DIR", "public/uploads"))
         if not folder.is_absolute():

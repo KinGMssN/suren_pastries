@@ -30,6 +30,7 @@
       <input class="acct-input" type="tel" id="signup-phone" placeholder="10-digit mobile number" required maxlength="10" pattern="[0-9]{10}" />
       <label class="acct-label" for="signup-password">Password</label>
       <input class="acct-input" type="password" id="signup-password" autocomplete="new-password" minlength="8" maxlength="128" required />
+      {% if captcha_enabled %}<div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}" data-action="signup"></div>{% endif %}
       <label class="consent-label"><input type="checkbox" required /> I agree to the <a href="{{ url_for('main.privacy') }}">Privacy Policy</a> and <a href="{{ url_for('main.terms') }}">Terms</a>.</label>
       <button class="acct-btn-primary" type="submit" style="width:100%;margin-top:16px">Create account</button>
     </form>

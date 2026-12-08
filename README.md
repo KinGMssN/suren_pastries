@@ -22,6 +22,8 @@ After changing the CSV, run `python scripts/build_menu_data.py`. The seed script
 ## Production configuration
 
 - Use a strong random `SECRET_KEY`, PostgreSQL 16, and Redis. Configure `FRONTEND_ORIGIN` and `PUBLIC_SITE_URL` for the actual HTTPS domain.
+- Optional signup, login, and checkout protection uses Cloudflare Turnstile. Set `CAPTCHA_ENABLED=1`, `TURNSTILE_SITE_KEY`, and `TURNSTILE_SECRET_KEY`; verification fails closed when the provider is unavailable. Keep it disabled for local development unless using Turnstile test keys.
+- Customer password recovery sends a one-time code by SMS through Twilio. Set `PASSWORD_RESET_SMS_ACCOUNT_SID`, `PASSWORD_RESET_SMS_AUTH_TOKEN`, and `PASSWORD_RESET_SMS_FROM` to enable it; without these values, reset requests fail closed. Codes expire after 10 minutes and allow five attempts.
 - Put `DATABASE_URL` on a pooled PostgreSQL URL for serverless. `DB_POOL_MODE=null` remains the Vercel default; set `DB_POOL_MODE=queue` only when the runtime can safely retain connections.
 - Configure Razorpay credentials and register `/api/payments/razorpay/webhook` for `payment.captured`, `payment.failed`, and `order.paid`; use the same webhook secret in `RAZORPAY_WEBHOOK_SECRET`.
 - Vercel Cron calls `/api/cron/reconcile-payments` every five minutes; set `CRON_SECRET`. Other hosting can schedule `flask --app wsgi reconcile-payments`.

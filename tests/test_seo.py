@@ -1,3 +1,4 @@
+import re
 from xml.etree import ElementTree
 
 def test_public_pages_get_descriptions_and_configured_canonical_urls(app, client):
@@ -53,8 +54,8 @@ def test_customized_cake_page_has_customization_flow_without_whatsapp_redirect(a
     assert response.status_code == 200
     html = response.get_data(as_text=True)
     assert '<link rel="canonical" href="https://shop.example/customized-cake"/>' in html
-    assert 'aria-current="page">Custom Cakes</a>' in html
-    assert "Made" in html
+    assert 'aria-current="page">Cakes</a>' in html
+    assert "Design Your Cake" in html
     assert "For example:" not in html
     assert "Include the size, flavour" not in html
     assert 'name="description"' in html
@@ -63,8 +64,8 @@ def test_customized_cake_page_has_customization_flow_without_whatsapp_redirect(a
     assert 'name="flavour"' not in html
     assert 'name="size"' not in html
     assert "Send cake request" in html
-    assert "customized-cake.js" in html
-    assert "custom-cake-hero.webp" in html
+    assert re.search(r"/static/js/customized-cake\.[a-f0-9]{16}\.js", html)
+    assert re.search(r"/static/images/custom-cake-hero\.[a-f0-9]{16}\.webp", html)
     assert "images.unsplash.com" not in html
     csp = response.headers["Content-Security-Policy"]
     assert "img-src 'self' data:" in csp

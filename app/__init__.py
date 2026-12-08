@@ -3,6 +3,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import click
 from datetime import datetime
@@ -98,6 +99,15 @@ def create_app(config_class=Config):
     )
 
     def serve_static_file(filename):
+        directory, _, basename = filename.rpartition("/")
+        hashed = re.fullmatch(r"(.+)\.([a-f0-9]{16})(\.[^.]+)", basename)
+        if hashed:
+            original_name = hashed.group(1) + hashed.group(3)
+            original = f"{directory}/{original_name}" if directory else original_name
+            if _static_asset_fingerprint(original) != hashed.group(2):
+                from flask import abort
+                abort(404)
+            filename = original
         response = send_from_directory(STATIC_FOLDER, filename)
         response.headers["Cache-Control"] = (
             "public, max-age=31536000, immutable"
@@ -120,7 +130,12 @@ def create_app(config_class=Config):
     @app.url_defaults
     def fingerprint_static_urls(endpoint, values):
         if endpoint == "static" and values.get("filename"):
-            values.setdefault("v", _static_asset_fingerprint(values["filename"]))
+            filename = values["filename"]
+            directory, _, basename = filename.rpartition("/")
+            stem, suffix = os.path.splitext(basename)
+            fingerprint = _static_asset_fingerprint(filename)
+            hashed_name = f"{stem}.{fingerprint}{suffix}"
+            values["filename"] = f"{directory}/{hashed_name}" if directory else hashed_name
 
     db.init_app(app)
     login_manager.init_app(app)
@@ -416,7 +431,13 @@ def create_app(config_class=Config):
         if public_site_url and request.endpoint in public_canonical_endpoints:
             path = "/home" if request.endpoint == "main.index" else request.path
             canonical_url = public_site_url + path
-        return {"content": content, "canonical_url": canonical_url}
+        return {
+            "content": content,
+            "canonical_url": canonical_url,
+            "turnstile_site_key": app.config.get("TURNSTILE_SITE_KEY", "")
+            if app.config.get("CAPTCHA_ENABLED") else "",
+            "captcha_enabled": bool(app.config.get("CAPTCHA_ENABLED")),
+        }
 
     # ── Security headers on every response ──
     @app.before_request
@@ -478,6 +499,10 @@ def create_app(config_class=Config):
         image_sources = "'self' data: https://*.public.blob.vercel-storage.com"
         connect_sources = "'self'"
         frame_sources = "'none'"
+        if app.config.get("CAPTCHA_ENABLED"):
+            script_sources += " https://challenges.cloudflare.com"
+            connect_sources += " https://challenges.cloudflare.com"
+            frame_sources = "https://challenges.cloudflare.com"
         if request.endpoint == "main.track":
             script_sources += " https://checkout.razorpay.com"
             style_sources = "'self' 'unsafe-inline'"

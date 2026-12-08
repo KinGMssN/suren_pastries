@@ -28,9 +28,27 @@
       <input class="acct-input" type="tel" id="login-phone" placeholder="10-digit mobile number" required maxlength="10" pattern="[0-9]{10}"/>
       <label class="acct-label" for="login-password">Password</label>
       <input class="acct-input" type="password" id="login-password" autocomplete="current-password" maxlength="128" required/>
+      {% if captcha_enabled %}<div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}" data-action="login"></div>{% endif %}
       <label class="consent-label"><input type="checkbox" id="login-consent" required/> I agree to the <a href="{{ url_for('main.privacy') }}">Privacy Policy</a> and <a href="{{ url_for('main.terms') }}">Terms</a>.</label>
       <button class="acct-btn-primary" type="submit" style="width:100%;margin-top:16px">Log in</button>
     </form>
+    <button class="acct-note" type="button" data-action="toggle-password-reset">Forgot your password?</button>
+    <section id="password-reset-panel" hidden>
+      <h2 class="acct-sub">Reset your password</h2>
+      <form id="password-reset-request-form">
+        <label class="acct-label" for="reset-phone">Phone number</label>
+        <input class="acct-input" type="tel" id="reset-phone" maxlength="10" pattern="[0-9]{10}" required/>
+        <button class="acct-btn-primary" type="submit">Send reset code</button>
+      </form>
+      <form id="password-reset-confirm-form">
+        <label class="acct-label" for="reset-code">Six-digit code</label>
+        <input class="acct-input" type="text" id="reset-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required/>
+        <label class="acct-label" for="reset-new-password">New password</label>
+        <input class="acct-input" type="password" id="reset-new-password" minlength="8" maxlength="128" autocomplete="new-password" required/>
+        <button class="acct-btn-primary" type="submit">Update password</button>
+      </form>
+      <p id="password-reset-status" class="acct-note" role="status" aria-live="polite"></p>
+    </section>
     <p class="acct-note">New here? <a href="{{ url_for('main.signup') }}">Create an account</a>.</p>
   </div>
 </div>

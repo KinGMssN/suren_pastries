@@ -43,6 +43,7 @@
         </div>
 
                 <div id="checkout-area"></div>
+        {% if captcha_enabled %}<div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}" data-action="checkout"></div>{% endif %}
 
         <div class="delivery-note">
           🚀 <strong>Free delivery</strong> on orders above ₹499. Estimated arrival: <strong>25–35 min</strong>

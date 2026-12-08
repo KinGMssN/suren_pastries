@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -47,7 +48,11 @@ def test_static_assets_remain_available_to_local_flask_development(client):
     assert response.headers["Cache-Control"] == (
         "public, max-age=31536000, immutable"
     )
-    assert "?v=" in client.get("/home").get_data(as_text=True)
+    html = client.get("/home").get_data(as_text=True)
+    assert "?v=" not in html
+    hashed_assets = re.findall(r"/static/[^\s\"']+\.[a-f0-9]{16}\.css", html)
+    assert hashed_assets
+    assert client.get(hashed_assets[0]).status_code == 200
 
 
 def test_vercel_requires_external_postgresql():

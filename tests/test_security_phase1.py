@@ -229,7 +229,10 @@ def test_admin_can_export_dashboard_and_reset_only_orders(app, client):
         == summary["B5"].value
     )
 
-    reset = client.post("/api/admin/dashboard/reset")
+    reset = client.post(
+        "/api/admin/dashboard/reset",
+        json={"password": "dashboard-admin-password"},
+    )
     assert reset.status_code == 200
     assert reset.get_json() == {
         "ok": True,
@@ -601,10 +604,25 @@ def test_admin_login_redirect_is_limited_to_safe_relative_urls(
 
 def test_tracking_identifiers_have_more_entropy_and_lookup_is_rate_limited(app, client):
     with app.app_context():
-        assert len(Order.generate_order_number()) == 20
+        generated = Order.generate_order_number()
+        assert generated.startswith("SP")
+        assert len(generated) >= 34
+
+    from app import create_app
+    from app.extensions import db
+    from conftest import TestConfig
+
+    class RateLimitConfig(TestConfig):
+        RATELIMIT_ENABLED = True
+
+    rate_app = create_app(RateLimitConfig)
+    with rate_app.app_context():
+        db.create_all()
+    rate_client = rate_app.test_client()
+    rate_client.environ_base["HTTP_ORIGIN"] = "http://localhost"
 
     responses = [
-        client.get("/api/orders/track/SP0000000000000000")
+        rate_client.get("/api/orders/track/SP0000000000000000")
         for _ in range(31)
     ]
     assert all(response.status_code == 404 for response in responses[:30])
@@ -640,16 +658,49 @@ def test_customer_password_signup_login_and_logout(app, client):
     )
     assert login.status_code == 200
     assert client.get("/api/customer/addresses").status_code == 200
-
     duplicate = client.post(
         "/api/customer/signup",
-        json={
-            "phone": "1234567890",
-            "name": "Another Name",
-            "password": "another-password",
-        },
+        json={"phone": "1234567890", "name": "Another Name", "password": "another-password"},
     )
     assert duplicate.status_code == 409
+
+
+def test_customer_password_reset_uses_expiring_sms_code(app, client, monkeypatch):
+    with app.app_context():
+        customer = Customer(phone="1234567890", name="Reset Customer")
+        customer.set_password("old-customer-password")
+        db.session.add(customer)
+        db.session.commit()
+
+    sent = {}
+    monkeypatch.setattr(
+        api_module,
+        "_send_password_reset_sms",
+        lambda phone, code: (sent.update(phone=phone, code=code) or True),
+    )
+    requested = client.post(
+        "/api/customer/password-reset/request",
+        json={"phone": "1234567890"},
+    )
+    assert requested.status_code == 200
+    assert "If an account exists" in requested.get_json()["message"]
+    assert sent["phone"] == "1234567890"
+
+    invalid = client.post(
+        "/api/customer/password-reset/confirm",
+        json={"phone": "1234567890", "code": "000000", "new_password": "new-customer-password"},
+    )
+    assert invalid.status_code == 400
+    confirmed = client.post(
+        "/api/customer/password-reset/confirm",
+        json={"phone": "1234567890", "code": sent["code"], "new_password": "new-customer-password"},
+    )
+    assert confirmed.status_code == 200
+    login = client.post(
+        "/api/customer/login",
+        json={"phone": "1234567890", "password": "new-customer-password"},
+    )
+    assert login.status_code == 200, login.get_json()
 
 
 def test_legacy_customer_can_set_a_password_on_signup(app, client):
@@ -918,6 +969,12 @@ def test_custom_cake_reference_image_validation_rejects_unsupported_and_oversize
 def test_custom_cake_request_quote_and_customer_confirmation(
     app, client, monkeypatch, payment_method, expected_status
 ):
+    import base64
+    from PIL import Image
+
+    image_buffer = BytesIO()
+    Image.new("RGB", (1, 1), (240, 120, 80)).save(image_buffer, format="PNG")
+    valid_reference_image = "data:image/png;base64," + base64.b64encode(image_buffer.getvalue()).decode("ascii")
     with app.app_context():
         admin = AdminUser(username=f"cake-admin-{payment_method}", role="super_admin")
         admin.set_password("cake-admin-password")
@@ -943,7 +1000,7 @@ def test_custom_cake_request_quote_and_customer_confirmation(
         json={
             "action": "custom_cake_request",
             "description": "1 kg chocolate cake with pink flowers and Happy Birthday on top.",
-            "reference_image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l1sAAAAASUVORK5CYII=",
+            "reference_image": valid_reference_image,
             "required_date": (datetime.utcnow() + timedelta(days=5)).date().isoformat(),
             "address_id": address_id,
             "payment_method": payment_method,
@@ -957,7 +1014,7 @@ def test_custom_cake_request_quote_and_customer_confirmation(
         json={
             "action": "custom_cake_request",
             "description": "1 kg chocolate cake with pink flowers and Happy Birthday on top.",
-            "reference_image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l1sAAAAASUVORK5CYII=",
+            "reference_image": valid_reference_image,
             "required_date": (datetime.utcnow() + timedelta(days=5)).date().isoformat(),
             "address_id": address_id,
             "payment_method": payment_method,
@@ -1012,7 +1069,7 @@ def test_custom_cake_request_quote_and_customer_confirmation(
         f"/api/orders/track/{order_number}?include_reference_image=1"
     ).get_json()
     assert tracking_with_image["custom_cake_details"]["reference_image"].startswith(
-        "data:image/png;base64,"
+        "/uploads/"
     )
     assert tracking["quote_confirmed"] is False
     admin_orders = client.get("/api/admin/orders").get_json()
@@ -1026,7 +1083,7 @@ def test_custom_cake_request_quote_and_customer_confirmation(
         order for order in admin_orders_with_image if order["id"] == order_id
     )
     assert admin_order_with_image["custom_cake_details"]["reference_image"].startswith(
-        "data:image/png;base64,"
+        "/uploads/"
     )
 
     with client.session_transaction() as browser_session:
@@ -1379,3 +1436,34 @@ def test_api_csrf_is_required_but_razorpay_webhook_is_exempt(app, client):
 
     webhook = client.post("/api/payments/razorpay/webhook", json={})
     assert webhook.status_code == 503  # Handler reached; webhook secret is not configured.
+
+
+def test_turnstile_is_optional_and_verified_when_enabled(app, client, monkeypatch):
+    import app.blueprints.api as api_module
+
+    class VerifiedResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self, _limit):
+            return b'{"success":true,"action":"login"}'
+
+    app.config.update(
+        CAPTCHA_ENABLED=True,
+        TURNSTILE_SECRET_KEY="test-turnstile-secret",
+    )
+    monkeypatch.setattr(api_module, "urlopen", lambda *_args, **_kwargs: VerifiedResponse())
+    response = client.post(
+        "/api/customer/login",
+        json={"phone": "1234567890", "password": "bad-password", "captcha_token": "verified"},
+    )
+    assert response.status_code == 401  # CAPTCHA succeeded; customer credentials did not.
+
+    missing_token = client.post(
+        "/api/customer/login",
+        json={"phone": "1234567890", "password": "bad-password"},
+    )
+    assert missing_token.status_code == 400

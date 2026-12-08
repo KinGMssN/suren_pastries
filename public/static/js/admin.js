@@ -203,8 +203,12 @@ async function resetDashboardOrders() {
   if (!confirm('Delete all orders and order items? Menu items, customers, and addresses will be kept. Download a fresh report first.')) {
     return;
   }
+  const password = prompt('Re-enter your administrator password to confirm this reset.');
+  if (!password) return;
   try {
-    const result = await api('/dashboard/reset', { method: 'POST' });
+    const result = await api('/dashboard/reset', {
+      method: 'POST', body: JSON.stringify({ password }),
+    });
     toast(`Removed ${result.deleted_orders} orders and ${result.deleted_items} order items`);
     loadDashboard();
     loadOrders();

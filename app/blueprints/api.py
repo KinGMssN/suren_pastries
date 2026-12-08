@@ -12,13 +12,14 @@ from decimal import Decimal, ROUND_HALF_UP
 from functools import wraps
 from io import BytesIO
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from flask import Blueprint, current_app, g, jsonify, request, send_file, session
 from flask_login import current_user, login_required, login_user, logout_user
 from flask_wtf.csrf import generate_csrf
 from sqlalchemy import case, func, inspect as sqlalchemy_inspect, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError
 from sqlalchemy.orm import joinedload, load_only, selectinload
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -78,6 +79,65 @@ def _common_password(password):
         "password", "password1", "password123", "12345678", "123456789",
         "qwerty123", "letmein123", "admin123", "iloveyou",
     }
+
+
+def _verify_captcha(payload, expected_action):
+    if not current_app.config.get("CAPTCHA_ENABLED"):
+        return None
+    token = payload.get("captcha_token")
+    secret = current_app.config.get("TURNSTILE_SECRET_KEY", "")
+    if not isinstance(token, str) or not token or len(token) > 2048:
+        return error("Complete the security check and try again.", 400)
+    body = urlencode({
+        "secret": secret,
+        "response": token,
+        "remoteip": request.remote_addr or "",
+    }).encode("ascii")
+    try:
+        verify_request = Request(
+            "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+            data=body,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            method="POST",
+        )
+        with urlopen(verify_request, timeout=current_app.config.get("TURNSTILE_TIMEOUT_SECONDS", 5)) as response:
+            result = json.loads(response.read(65536))
+    except Exception as exc:
+        current_app.logger.warning("Turnstile verification unavailable (%s)", type(exc).__name__)
+        return error("Security check is temporarily unavailable. Please try again.", 503)
+    if not result.get("success") or result.get("action") != expected_action:
+        return error("Security check failed. Please try again.", 403)
+    return None
+
+
+def _send_password_reset_sms(phone, code):
+    account_sid = current_app.config.get("PASSWORD_RESET_SMS_ACCOUNT_SID", "")
+    auth_token = current_app.config.get("PASSWORD_RESET_SMS_AUTH_TOKEN", "")
+    from_number = current_app.config.get("PASSWORD_RESET_SMS_FROM", "")
+    if not account_sid or not auth_token or not from_number:
+        return False
+    endpoint = f"https://api.twilio.com/2010-04-01/Accounts/{account_sid}/Messages.json"
+    body = urlencode({
+        "To": "+91" + phone,
+        "From": from_number,
+        "Body": f"Your Suren Pastries password reset code is {code}. It expires in 10 minutes.",
+    }).encode("ascii")
+    credentials = base64.b64encode(f"{account_sid}:{auth_token}".encode("ascii")).decode("ascii")
+    send_request = Request(
+        endpoint,
+        data=body,
+        headers={
+            "Authorization": f"Basic {credentials}",
+            "Content-Type": "application/x-www-form-urlencoded",
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(send_request, timeout=current_app.config.get("PASSWORD_RESET_SMS_TIMEOUT_SECONDS", 5)) as response:
+            return 200 <= response.status < 300
+    except Exception as exc:
+        current_app.logger.warning("Password reset SMS delivery failed (%s)", type(exc).__name__)
+        return False
 
 
 class RazorpayGatewayError(Exception):
@@ -437,6 +497,119 @@ def _active_order_conflict(order):
     }), 409
 
 
+class CheckoutStockChanged(Exception):
+    pass
+
+
+class CheckoutActiveOrder(Exception):
+    def __init__(self, order):
+        self.order = order
+
+
+class CheckoutIdempotencyConflict(Exception):
+    pass
+
+
+def _retryable_checkout_error(exc):
+    if not isinstance(exc, DBAPIError):
+        return False
+    original = getattr(exc, "orig", None)
+    sqlstate = getattr(original, "sqlstate", None) or getattr(original, "pgcode", None)
+    if sqlstate in {"40001", "40P01"}:  # serialization failure or deadlock
+        return True
+    return isinstance(exc, OperationalError) and "database is locked" in str(original).lower()
+
+
+def _persist_checkout(customer, address, requested_items, item_ids, menu_items,
+                      subtotal, delivery_fee, tax, coupon_code, channel, idempotency_key):
+    existing = Order.query.filter_by(idempotency_key=idempotency_key).first()
+    if existing:
+        if existing.customer_id != customer.id:
+            raise CheckoutIdempotencyConflict()
+        return existing, existing.discount, True
+    active_order = _lock_customer_and_get_active_order(customer)
+    existing = Order.query.filter_by(idempotency_key=idempotency_key).first()
+    if existing:
+        if existing.customer_id != customer.id:
+            raise CheckoutIdempotencyConflict()
+        return existing, existing.discount, True
+    if active_order:
+        raise CheckoutActiveOrder(active_order)
+
+    discount = Decimal("0.00")
+    if coupon_code:
+        coupon = Coupon.query.filter_by(code=coupon_code).first()
+        if coupon and coupon.is_valid():
+            conditions = [Coupon.id == coupon.id, Coupon.active.is_(True)]
+            if coupon.expires_at:
+                conditions.append(Coupon.expires_at >= datetime.utcnow())
+            if coupon.max_uses is not None:
+                conditions.append(Coupon.uses < coupon.max_uses)
+            claimed = db.session.execute(
+                update(Coupon).where(*conditions).values(uses=Coupon.uses + 1)
+            ).rowcount
+            if claimed == 1:
+                discount = Decimal(coupon.compute_discount(subtotal))
+
+    for item_id in sorted(item_ids):
+        quantity = sum(line["quantity"] for line in requested_items if line["item_id"] == item_id)
+        item = menu_items[item_id]
+        if item.stock_quantity is None:
+            continue
+        updated = MenuItem.query.filter(
+            MenuItem.id == item_id,
+            MenuItem.is_available.is_(True),
+            MenuItem.in_stock.is_(True),
+            MenuItem.stock_quantity >= quantity,
+        ).update(
+            {MenuItem.stock_quantity: MenuItem.stock_quantity - quantity},
+            synchronize_session=False,
+        )
+        if updated != 1:
+            raise CheckoutStockChanged()
+        db.session.expire(item, ["stock_quantity"])
+        if item.stock_quantity == 0:
+            item.in_stock = False
+
+    total = max(subtotal + delivery_fee + tax - discount, Decimal("0.00"))
+    order = Order(
+        order_number=Order.generate_order_number(),
+        idempotency_key=idempotency_key,
+        customer_name=customer.name or "Guest",
+        customer_phone=customer.phone,
+        customer_id=customer.id,
+        channel=channel,
+        status="accepted" if current_app.config.get("AUTO_ACCEPT_ORDERS") else "pending",
+        payment_status="pending" if channel == "online" else "not_required",
+        delivery_address=address.address_line,
+        delivery_city=address.city,
+        delivery_pincode=address.pincode,
+        subtotal=subtotal,
+        delivery_fee=delivery_fee,
+        tax=tax,
+        discount=discount,
+        total=total,
+        coupon_code=coupon_code if discount else None,
+    )
+    db.session.add(order)
+    db.session.flush()
+    for line in requested_items:
+        item = line["item"]
+        db.session.add(OrderItem(
+            order_id=order.id,
+            menu_item_id=item.id,
+            name=item.name,
+            price=line["unit_price"],
+            size_name=line["size_name"],
+            size_price=line["size"].price if line["size"] else None,
+            addons=line["addon_snapshot"],
+            emoji=item.emoji,
+            qty=line["quantity"],
+        ))
+    db.session.commit()
+    return order, discount, False
+
+
 def delivery_access_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
@@ -667,6 +840,9 @@ def customer_signup():
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         return error("Invalid signup request.")
+    captcha_error = _verify_captcha(payload, "signup")
+    if captcha_error:
+        return captcha_error
 
     phone_value = payload.get("phone")
     name = payload.get("name")
@@ -709,6 +885,9 @@ def customer_login():
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         return error("Invalid login request.")
+    captcha_error = _verify_captcha(payload, "login")
+    if captcha_error:
+        return captcha_error
     phone_value = payload.get("phone")
     password = payload.get("password")
     if not isinstance(phone_value, str) or not isinstance(password, str):
@@ -723,6 +902,74 @@ def customer_login():
     session.permanent = True
     session["customer_id"] = customer.id
     return jsonify({"ok": True, "customer": customer.to_dict(include_addresses=False)})
+
+
+@api_bp.route("/customer/password-reset/request", methods=["POST"])
+@limiter.limit("3 per hour")
+def customer_password_reset_request():
+    payload = request.get_json(silent=True)
+    phone_value = payload.get("phone") if isinstance(payload, dict) else None
+    if not isinstance(phone_value, str) or len(_normalize_phone(phone_value)) != 10:
+        return error("Enter a valid 10-digit phone number.")
+    phone = _normalize_phone(phone_value)
+    customer = Customer.query.filter_by(phone=phone).first()
+    generic = {"ok": True, "message": "If an account exists, a reset code will be sent."}
+    if not customer or not customer.password_hash:
+        return jsonify(generic)
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    customer.otp_hash = generate_password_hash(code)
+    customer.otp_expires_at = datetime.utcnow() + timedelta(minutes=10)
+    customer.otp_attempts = 0
+    db.session.commit()
+    if not _send_password_reset_sms(phone, code):
+        customer.otp_hash = None
+        customer.otp_expires_at = None
+        customer.otp_attempts = 0
+        db.session.commit()
+        return error("Password reset delivery is temporarily unavailable.", 503)
+    return jsonify(generic)
+
+
+@api_bp.route("/customer/password-reset/confirm", methods=["POST"])
+@limiter.limit("5 per 15 minutes")
+def customer_password_reset_confirm():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return error("Invalid password reset request.")
+    phone_value = payload.get("phone")
+    code = payload.get("code")
+    password = payload.get("new_password")
+    if not isinstance(phone_value, str) or not isinstance(code, str) or not isinstance(password, str):
+        return error("Invalid password reset request.")
+    phone = _normalize_phone(phone_value)
+    if len(phone) != 10 or not re.fullmatch(r"\d{6}", code):
+        return error("The reset code or phone number is invalid.", 400)
+    if not 8 <= len(password) <= 128 or _common_password(password):
+        return error("Choose a password between 8 and 128 characters that is not commonly used.")
+    customer = Customer.query.filter_by(phone=phone).first()
+    if not customer or not customer.otp_hash or not customer.otp_expires_at:
+        return error("The reset code is invalid or expired.", 400)
+    if customer.otp_expires_at < datetime.utcnow() or customer.otp_attempts >= 5:
+        customer.otp_hash = None
+        customer.otp_expires_at = None
+        customer.otp_attempts = 0
+        db.session.commit()
+        return error("The reset code is invalid or expired.", 400)
+    if not check_password_hash(customer.otp_hash, code):
+        customer.otp_attempts = (customer.otp_attempts or 0) + 1
+        if customer.otp_attempts >= 5:
+            customer.otp_hash = None
+            customer.otp_expires_at = None
+            customer.otp_attempts = 0
+        db.session.commit()
+        return error("The reset code is invalid or expired.", 400)
+    customer.set_password(password)
+    customer.otp_hash = None
+    customer.otp_expires_at = None
+    customer.otp_attempts = 0
+    db.session.commit()
+    session.pop("customer_id", None)
+    return jsonify({"ok": True, "message": "Password updated. Please log in."})
 
 
 @api_bp.route("/customer/logout", methods=["POST"])
@@ -1001,10 +1248,17 @@ def checkout():
         if not customer:
             return error("Please log in to continue.", 401)
         if action == "custom_cake_request":
+            captcha_error = _verify_captcha(payload, "checkout")
+            if captcha_error:
+                return captcha_error
             return _create_custom_cake_request(payload, customer)
         if action == "confirm_cake_quote":
             return _confirm_custom_cake_quote(payload, customer)
         return _checkout_payment_action(payload, customer)
+
+    captcha_error = _verify_captcha(payload, "checkout")
+    if captcha_error:
+        return captcha_error
 
     cart_items = payload.get("items")
     channel = payload.get("channel", "whatsapp")
@@ -1051,23 +1305,6 @@ def checkout():
             "discount": _json_money(existing_order.discount),
             "total": _json_money(existing_order.total),
         })
-
-    active_order = _lock_customer_and_get_active_order(customer)
-    existing_order = Order.query.filter_by(idempotency_key=idempotency_key).first()
-    if existing_order:
-        if existing_order.customer_id != customer.id:
-            return error("This checkout request key has already been used.", 409)
-        return jsonify({
-            "ok": True,
-            "order_number": existing_order.order_number,
-            "subtotal": _json_money(existing_order.subtotal),
-            "delivery_fee": _json_money(existing_order.delivery_fee),
-            "tax": _json_money(existing_order.tax),
-            "discount": _json_money(existing_order.discount),
-            "total": _json_money(existing_order.total),
-        })
-    if active_order:
-        return _active_order_conflict(active_order)
 
     address = CustomerAddress.query.filter_by(id=address_id, customer_id=customer.id).first()
     if not address:
@@ -1165,6 +1402,7 @@ def checkout():
                          if mapping.addon_id == addon_id)
             line["addon_snapshot"].append({"name": addon.name, "unit_price": str(addon_price)})
             unit_price += addon_price
+        line["unit_price"] = unit_price
         line["line_total"] = unit_price * line["quantity"]
         subtotal += line["line_total"]
     delivery_fee = Decimal("0.00") if subtotal >= Decimal(str(current_app.config["FREE_DELIVERY_THRESHOLD"])) else Decimal(str(current_app.config["DELIVERY_FEE"]))
@@ -1173,106 +1411,56 @@ def checkout():
         .quantize(Decimal("1"), rounding=ROUND_HALF_UP)
     )
 
-    discount = 0
-    try:
-        if coupon_code:
-            coupon = Coupon.query.filter_by(code=coupon_code).first()
-            if coupon and coupon.is_valid():
-                conditions = [Coupon.id == coupon.id, Coupon.active.is_(True)]
-                if coupon.expires_at:
-                    conditions.append(Coupon.expires_at >= datetime.utcnow())
-                if coupon.max_uses is not None:
-                    conditions.append(Coupon.uses < coupon.max_uses)
-                claimed = db.session.execute(
-                    update(Coupon).where(*conditions).values(uses=Coupon.uses + 1)
-                ).rowcount
-                if claimed == 1:
-                    discount = coupon.compute_discount(subtotal)
-
-        for item_id in sorted(item_ids):
-            quantity = sum(line["quantity"] for line in requested_items if line["item_id"] == item_id)
-            item = menu_items[item_id]
-            if item.stock_quantity is None:
+    order = None
+    discount = Decimal("0.00")
+    replayed = False
+    for attempt in range(3):
+        try:
+            order, discount, replayed = _persist_checkout(
+                customer, address, requested_items, item_ids, menu_items,
+                subtotal, delivery_fee, Decimal(tax), coupon_code, channel,
+                idempotency_key,
+            )
+            break
+        except CheckoutStockChanged:
+            db.session.rollback()
+            return error("Stock changed while placing your order. Please try again.", 409)
+        except CheckoutActiveOrder as conflict:
+            db.session.rollback()
+            return _active_order_conflict(conflict.order)
+        except CheckoutIdempotencyConflict:
+            db.session.rollback()
+            return error("This checkout request key has already been used.", 409)
+        except Exception as exc:
+            db.session.rollback()
+            existing_order = Order.query.filter_by(idempotency_key=idempotency_key).first()
+            if existing_order and existing_order.customer_id == customer.id:
+                order, replayed = existing_order, True
+                break
+            if _retryable_checkout_error(exc) and attempt < 2:
+                time.sleep(0.05 * (2 ** attempt))
                 continue
-            updated = MenuItem.query.filter(
-                MenuItem.id == item_id,
-                MenuItem.is_available.is_(True),
-                MenuItem.in_stock.is_(True),
-                MenuItem.stock_quantity >= quantity,
-            ).update(
-                {MenuItem.stock_quantity: MenuItem.stock_quantity - quantity},
-                synchronize_session=False,
-            )
-            if updated != 1:
-                db.session.rollback()
-                return error("Stock changed while placing your order. Please try again.", 409)
-            db.session.expire(item, ["stock_quantity"])
-            if item.stock_quantity == 0:
-                item.in_stock = False
+            if isinstance(exc, IntegrityError):
+                try:
+                    active_order = _lock_customer_and_get_active_order(customer)
+                    db.session.rollback()
+                    if active_order:
+                        return _active_order_conflict(active_order)
+                except Exception:
+                    db.session.rollback()
+            current_app.logger.error("Checkout transaction failed (%s).", type(exc).__name__)
+            return error("Could not place your order. Please try again.", 500)
 
-        total = max(subtotal + delivery_fee + tax - discount, 0)
-        order = Order(
-            order_number=Order.generate_order_number(),
-            idempotency_key=idempotency_key,
-            customer_name=customer.name or "Guest",
-            customer_phone=customer.phone,
-            customer_id=customer.id,
-            channel=channel,
-            status="accepted" if current_app.config.get("AUTO_ACCEPT_ORDERS") else "pending",
-            payment_status="pending" if channel == "online" else "not_required",
-            delivery_address=address.address_line,
-            delivery_city=address.city,
-            delivery_pincode=address.pincode,
-            subtotal=subtotal,
-            delivery_fee=delivery_fee,
-            tax=tax,
-            discount=discount,
-            total=total,
-            coupon_code=coupon_code if discount else None,
-        )
-        db.session.add(order)
-        db.session.flush()
-
-        for line in requested_items:
-            item = line["item"]
-            db.session.add(
-                OrderItem(
-                    order_id=order.id,
-                    menu_item_id=item.id,
-                    name=item.name,
-                    price=line["unit_price"],
-                    size_name=line["size_name"],
-                    size_price=line["size"].price if line["size"] else None,
-                    addons=line["addon_snapshot"],
-                    emoji=item.emoji,
-                    qty=line["quantity"],
-                )
-            )
-        db.session.commit()
-    except Exception as exc:
-        db.session.rollback()
-        current_app.logger.error("Checkout transaction failed (%s).", type(exc).__name__)
-        existing_order = Order.query.filter_by(idempotency_key=idempotency_key).first()
-        if existing_order and existing_order.customer_id == customer.id:
-            return jsonify({
-                "ok": True,
-                "order_number": existing_order.order_number,
-                "subtotal": _json_money(existing_order.subtotal),
-                "delivery_fee": _json_money(existing_order.delivery_fee),
-                "tax": _json_money(existing_order.tax),
-                "discount": _json_money(existing_order.discount),
-                "total": _json_money(existing_order.total),
-            })
-        if isinstance(exc, IntegrityError):
-            try:
-                active_order = _lock_customer_and_get_active_order(customer)
-                db.session.rollback()
-                if active_order:
-                    return _active_order_conflict(active_order)
-            except Exception:
-                db.session.rollback()
-        return error("Could not place your order. Please try again.", 500)
-
+    if replayed:
+        return jsonify({
+            "ok": True,
+            "order_number": order.order_number,
+            "subtotal": _json_money(order.subtotal),
+            "delivery_fee": _json_money(order.delivery_fee),
+            "tax": _json_money(order.tax),
+            "discount": _json_money(order.discount),
+            "total": _json_money(order.total),
+        })
     if current_app.config.get("AUTO_ACCEPT_ORDERS") and channel == "online":
         try:
             gateway_order = _razorpay_request("POST", "/orders", {
@@ -1509,7 +1697,7 @@ def admin_stats():
         {
             "total_orders": total_orders,
             "pending_orders": pending,
-            "revenue": revenue,
+            "revenue": _json_money(revenue),
             "menu_count": menu_count,
             "daily": [{"label": str(d), "count": c} for d, c in daily],
             "recent_orders": [
@@ -1748,6 +1936,11 @@ def admin_dashboard_reset():
         not last_export or last_export.downloaded_at < latest_update
     ):
         return error("Download a fresh dashboard export before resetting orders.", 409)
+
+    payload = request.get_json(silent=True) or {}
+    reauth_password = payload.get("password")
+    if not isinstance(reauth_password, str) or not current_user.check_password(reauth_password):
+        return error("Re-enter your administrator password to reset orders.", 403)
 
     order_count = Order.query.count()
     item_count = OrderItem.query.count()

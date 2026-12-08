@@ -99,6 +99,7 @@
       </fieldset>
 
       <div class="cake-submit-row">
+        {% if captcha_enabled %}<div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}" data-action="checkout"></div>{% endif %}
         <button class="cake-button" type="submit" id="cake-submit">Send cake request <span aria-hidden="true">→</span></button>
       </div>
       <p class="cake-form-status" id="cake-form-status" role="status" aria-live="polite"></p>

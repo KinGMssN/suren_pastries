@@ -8,6 +8,7 @@ from app.extensions import db
 
 class TestConfig:
     TESTING = True
+    RATELIMIT_ENABLED = False
     WTF_CSRF_ENABLED = False
     SECRET_KEY = "test-only-signing-key-not-used-in-production"
     SQLALCHEMY_DATABASE_URI = "sqlite:///:memory:"

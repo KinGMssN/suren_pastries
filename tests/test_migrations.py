@@ -147,8 +147,9 @@ def test_legacy_variant_migration_preserves_order_foreign_keys_and_builds_option
         order = Order(order_number="SPLEGACY", status="delivered", subtotal=200, total=200)
         db.session.add(order); db.session.flush()
         old_line = OrderItem(order_id=order.id, menu_item_id=large.id, name=large.name, price=200, qty=1)
-        db.session.add(old_line); db.session.commit()
+        db.session.add(old_line); db.session.flush()
         large_id, line_id = large.id, old_line.id
+        db.session.commit()
         with db.engine.begin() as connection:
             _add_sizes_addons_and_order_snapshots(connection)
         db.session.expire_all()
