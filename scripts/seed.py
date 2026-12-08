@@ -7,7 +7,7 @@ from app.menu_data import MENU_DATA, TEAM_DATA  # generated from Main_menu.csv
 
 from app import create_app
 from app.extensions import db
-from app.models import AdminUser, Category, Coupon, MenuItem, SiteContent, TeamMember
+from app.models import Addon, AdminUser, Category, Coupon, MenuItem, MenuItemAddon, MenuItemSize, SiteContent, TeamMember
 from sqlalchemy import text
 
 DEFAULT_CONTENT = {
@@ -71,7 +71,33 @@ def run():
                 db.session.add(category)
                 db.session.flush()
                 for item in items:
-                    db.session.add(MenuItem(category_id=category.id, is_available=True, **item))
+                    item_data = dict(item)
+                    sizes = item_data.pop("sizes", [])
+                    addons = item_data.pop("addons", [])
+                    record = MenuItem(category_id=category.id, is_available=True, **item_data)
+                    db.session.add(record)
+                    db.session.flush()
+                    size_records = []
+                    for size in sizes:
+                        size_record = MenuItemSize(menu_item_id=record.id, **size)
+                        db.session.add(size_record)
+                        size_records.append(size_record)
+                    for addon_data in addons:
+                        addon = Addon.query.filter_by(name=addon_data["name"]).first()
+                        if addon is None:
+                            addon = Addon(name=addon_data["name"], price=addon_data["price"])
+                            db.session.add(addon)
+                            db.session.flush()
+                        if size_records:
+                            for size_record in size_records:
+                                db.session.add(MenuItemAddon(
+                                    menu_item_id=record.id, addon_id=addon.id,
+                                    size_id=size_record.id, price=addon_data["price"],
+                                ))
+                        else:
+                            db.session.add(MenuItemAddon(
+                                menu_item_id=record.id, addon_id=addon.id, price=addon_data["price"],
+                            ))
             print(f"Seeded {sum(len(v) for v in MENU_DATA.values())} menu items across {len(MENU_DATA)} categories.")
         else:
             print("Menu already has items — skipped menu seeding.")

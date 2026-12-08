@@ -1,9 +1,9 @@
 from xml.sax.saxutils import escape
 
 from flask import Blueprint, Response, current_app, render_template
-from sqlalchemy.orm import load_only
+from sqlalchemy.orm import load_only, selectinload
 
-from app.models import MenuItem
+from app.models import Category, MenuItem
 
 main_bp = Blueprint("main", __name__)
 
@@ -38,7 +38,10 @@ def home():
                 MenuItem.emoji,
                 MenuItem.tag,
                 MenuItem.image_data,
-            )
+            ),
+            selectinload(MenuItem.sizes),
+            selectinload(MenuItem.addon_mappings),
+            selectinload(MenuItem.category).selectinload(Category.addon_mappings),
         )
         .order_by(MenuItem.id)
         .limit(8)
@@ -54,7 +57,15 @@ def menu():
 
 @main_bp.route("/customized-cake")
 def customized_cake():
-    return render_template("customized_cake.html")
+    cakes = (
+        MenuItem.query.join(Category)
+        .filter(Category.name == "Cakes", MenuItem.is_available.is_(True))
+        .options(load_only(MenuItem.id, MenuItem.name, MenuItem.description,
+                           MenuItem.price, MenuItem.emoji, MenuItem.is_available))
+        .order_by(MenuItem.id)
+        .all()
+    )
+    return render_template("customized_cake.html", cakes=cakes)
 
 
 @main_bp.route("/about")

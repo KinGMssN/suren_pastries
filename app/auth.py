@@ -3,6 +3,8 @@ import hashlib
 import hmac
 import struct
 import time
+import hashlib
+from cryptography.fernet import Fernet, InvalidToken
 
 
 def verify_totp(secret, code):
@@ -22,3 +24,21 @@ def verify_totp(secret, code):
         if hmac.compare_digest(expected, code):
             return True
     return False
+
+
+def _totp_cipher(signing_key):
+    key = base64.urlsafe_b64encode(hashlib.sha256(signing_key.encode("utf-8")).digest())
+    return Fernet(key)
+
+
+def encrypt_totp_secret(secret, signing_key):
+    return _totp_cipher(signing_key).encrypt(secret.encode("ascii")).decode("ascii")
+
+
+def decrypt_totp_secret(encrypted, signing_key):
+    if not encrypted:
+        return None
+    try:
+        return _totp_cipher(signing_key).decrypt(encrypted.encode("ascii")).decode("ascii")
+    except (InvalidToken, UnicodeDecodeError, ValueError):
+        return None

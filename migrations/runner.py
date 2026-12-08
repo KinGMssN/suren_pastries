@@ -1,6 +1,8 @@
 from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy import Column, DateTime, Integer, MetaData, String, Table, inspect, text
+import re
 
 from app.extensions import db
 
@@ -193,6 +195,144 @@ def _add_performance_indexes(connection):
             ))
 
 
+def _add_sizes_addons_and_order_snapshots(connection):
+    from app.models import Addon, CategoryAddon, MenuItemAddon, MenuItemSize, OrderItem
+
+    for model in (MenuItemSize, Addon, MenuItemAddon, CategoryAddon):
+        model.__table__.create(connection, checkfirst=True)
+    inspector = inspect(connection)
+    existing = {column["name"] for column in inspector.get_columns("order_items")}
+    for name, definition in {
+        "size_name": "VARCHAR(60) NULL",
+        "size_price": "NUMERIC(10, 2) NULL",
+        "addons": "JSON NULL",
+    }.items():
+        if name not in existing:
+            connection.execute(text(f'ALTER TABLE order_items ADD COLUMN "{name}" {definition}'))
+    if not {"name", "price", "category_id", "is_available"} <= {
+        column["name"] for column in inspect(connection).get_columns("menu_items")
+    }:
+        return
+    # Existing variant rows remain in place so historical OrderItem foreign keys
+    # and old order snapshots remain valid. Only canonical rows are made visible.
+    rows = connection.execute(text(
+        "SELECT m.id, m.name, m.price, m.category_id FROM menu_items m ORDER BY m.id"
+    )).mappings().all()
+    grouped = {}
+    for row in rows:
+        name = row["name"].strip()
+        addon_match = re.match(r"^(.*?) \+ (Extra Cheese|Schezwan)$", name, re.I)
+        suffix_addon = addon_match.group(2).title() if addon_match else None
+        without_addon = addon_match.group(1) if addon_match else name
+        size_match = re.match(r"^(.*?) \(([^()]*)\)$", without_addon)
+        size_name = size_match.group(2).strip() if size_match else None
+        base_name = size_match.group(1).strip() if size_match else without_addon.strip()
+        key = (row["category_id"], base_name.casefold())
+        grouped.setdefault(key, {"name": base_name, "category_id": row["category_id"], "plain": [], "sizes": [], "addons": []})
+        entry = (row, size_name)
+        if suffix_addon:
+            grouped[key]["addons"].append((row, size_name, suffix_addon))
+        elif size_name:
+            grouped[key]["sizes"].append(entry)
+        else:
+            grouped[key]["plain"].append(row)
+
+    for group in grouped.values():
+        size_rows = sorted(group["sizes"], key=lambda pair: (Decimal(str(pair[0]["price"])), pair[0]["id"]))
+        canonical = group["plain"][0] if group["plain"] else (size_rows[0][0] if size_rows else None)
+        if canonical is None:
+            continue
+        item_id = canonical["id"]
+        if group["plain"]:
+            connection.execute(text("UPDATE menu_items SET name=:name WHERE id=:id"), {"name": group["name"], "id": item_id})
+        elif size_rows:
+            connection.execute(text("UPDATE menu_items SET name=:name, price=:price WHERE id=:id"), {"name": group["name"], "price": size_rows[0][0]["price"], "id": item_id})
+        size_ids = {}
+        for order, (legacy, label) in enumerate(size_rows):
+            is_default = order == 0
+            result = connection.execute(MenuItemSize.__table__.insert().values(
+                menu_item_id=item_id, name=label, price=legacy["price"],
+                is_default=is_default, display_order=order, is_available=True,
+            ))
+            size_ids[legacy["id"]] = result.inserted_primary_key[0]
+            if legacy["id"] != item_id:
+                connection.execute(text("UPDATE menu_items SET is_available=FALSE WHERE id=:id"), {"id": legacy["id"]})
+        for legacy, _label in group["sizes"]:
+            if legacy["id"] != item_id:
+                connection.execute(text("UPDATE menu_items SET is_available=FALSE WHERE id=:id"), {"id": legacy["id"]})
+        for legacy, label, addon_name in group["addons"]:
+            matching_size = next((sid for sid, pair in zip(size_ids.values(), size_rows) if pair[1] == label), None) if label else None
+            base_price = next((pair[0]["price"] for pair in size_rows if pair[1] == label), None) if label else (canonical["price"] if group["plain"] else None)
+            if base_price is None:
+                continue
+            addon_price = Decimal(str(legacy["price"])) - Decimal(str(base_price))
+            addon = connection.execute(text("SELECT id FROM addons WHERE name=:name"), {"name": addon_name}).first()
+            if addon:
+                addon_id = addon[0]
+            else:
+                addon_id = connection.execute(Addon.__table__.insert().values(
+                    name=addon_name, price=addon_price, is_available=True, display_order=0
+                )).inserted_primary_key[0]
+            connection.execute(MenuItemAddon.__table__.insert().values(
+                menu_item_id=item_id, addon_id=addon_id, size_id=matching_size,
+                price=addon_price,
+            ))
+            connection.execute(text("UPDATE menu_items SET is_available=FALSE WHERE id=:id"), {"id": legacy["id"]})
+
+    # Convert old line snapshots without changing their historical name/price.
+    connection.execute(text("UPDATE order_items SET addons='[]' WHERE addons IS NULL"))
+
+
+def _add_concurrency_guarantees(connection):
+    dialect = connection.dialect.name
+    if dialect == "postgresql":
+        for table_name, columns in {
+            "menu_items": ("price",),
+            "orders": ("subtotal", "delivery_fee", "tax", "discount", "total"),
+            "order_items": ("price",),
+        }.items():
+            for column_name in columns:
+                connection.execute(text(
+                    f'ALTER TABLE "{table_name}" ALTER COLUMN "{column_name}" '
+                    f'TYPE NUMERIC(10, 2) USING "{column_name}"::numeric(10, 2)'
+                ))
+        connection.execute(text(
+            'ALTER TABLE "orders" ALTER COLUMN "order_number" TYPE VARCHAR(40)'
+        ))
+    order_columns = {column["name"] for column in inspect(connection).get_columns("orders")}
+    if not {"customer_id", "status"} <= order_columns:
+        return
+    duplicate = connection.execute(text(
+        "SELECT customer_id FROM orders WHERE customer_id IS NOT NULL "
+        "AND status IN ('pending','accepted','preparing','ready') "
+        "GROUP BY customer_id HAVING COUNT(*) > 1 LIMIT 1"
+    )).first()
+    if duplicate:
+        raise RuntimeError(
+            "Cannot add the active-order constraint: a customer already has multiple active orders. "
+            "Resolve those records before applying migration 9."
+        )
+    existing = {index["name"] for index in inspect(connection).get_indexes("orders")}
+    if "uq_orders_one_active_per_customer" not in existing:
+        connection.execute(text(
+            "CREATE UNIQUE INDEX uq_orders_one_active_per_customer ON orders (customer_id) "
+            "WHERE customer_id IS NOT NULL AND status IN ('pending','accepted','preparing','ready')"
+        ))
+
+
+def _add_payment_webhook_events(connection):
+    from app.models import PaymentWebhookEvent
+    PaymentWebhookEvent.__table__.create(connection, checkfirst=True)
+
+
+def _add_admin_totp_secret(connection):
+    columns = {column["name"] for column in inspect(connection).get_columns("admin_users")}
+    if "totp_secret_encrypted" not in columns:
+        connection.execute(text(
+            'ALTER TABLE "admin_users" ADD COLUMN "totp_secret_encrypted" TEXT NULL'
+        ))
+
+
 _MIGRATIONS = (
     (1, "create_base_schema", _create_base_schema),
     (2, "add_auth_checkout_and_inventory_columns", _add_model_columns),
@@ -201,6 +341,10 @@ _MIGRATIONS = (
     (5, "add_customer_password_column", _add_customer_password_column),
     (6, "add_dashboard_export_tracking", _add_dashboard_export_tracking),
     (7, "add_performance_indexes", _add_performance_indexes),
+    (8, "add_menu_sizes_addons_and_order_snapshots", _add_sizes_addons_and_order_snapshots),
+    (9, "add_numeric_money_and_active_order_constraint", _add_concurrency_guarantees),
+    (10, "add_payment_webhook_event_deduplication", _add_payment_webhook_events),
+    (11, "add_per_user_admin_totp_secret", _add_admin_totp_secret),
 )
 
 

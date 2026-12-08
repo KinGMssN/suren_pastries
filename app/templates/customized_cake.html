@@ -243,38 +243,21 @@
     <!-- 3. Cakes Menu — ready-made cakes, frontend only, Add uses the same localStorage cart as the Menu page -->
     <div class="cake-panel" id="cake-panel-cakes" role="tabpanel" hidden>
       <div class="cakes-grid" id="cakes-grid">
+        {% for cake in cakes %}
         <article class="cake-menu-item">
-          <div class="cake-menu-emoji">🍫</div>
-          <div class="cake-menu-body"><div class="cake-menu-name">Chocolate Truffle</div><div class="cake-menu-desc">Rich chocolate layers, ganache finish. 1 kg, serves 8-10.</div><div class="cake-menu-foot"><div class="price">₹549</div><button class="add-btn" type="button" data-action="add-cake" data-id="9001" data-name="Chocolate Truffle Cake" data-price="549" data-emoji="🍫">+ Add</button></div></div>
+          <div class="cake-menu-emoji">{{ cake.emoji }}</div>
+          <div class="cake-menu-body">
+            <div class="cake-menu-name">{{ cake.name }}</div>
+            <div class="cake-menu-desc">{{ cake.description }}</div>
+            <div class="cake-menu-foot">
+              <div class="price">&#8377;{{ cake.price|int }}</div>
+              <button class="add-btn" type="button" data-action="add-cart" data-id="{{ cake.id }}" data-name="{{ cake.name }}" data-price="{{ cake.price }}" data-emoji="{{ cake.emoji }}">+ Add</button>
+            </div>
+          </div>
         </article>
-        <article class="cake-menu-item">
-          <div class="cake-menu-emoji">🍒</div>
-          <div class="cake-menu-body"><div class="cake-menu-name">Black Forest</div><div class="cake-menu-desc">Chocolate, cherries and fresh cream. 1 kg, serves 8-10.</div><div class="cake-menu-foot"><div class="price">₹499</div><button class="add-btn" type="button" data-action="add-cake" data-id="9002" data-name="Black Forest Cake" data-price="499" data-emoji="🍒">+ Add</button></div></div>
-        </article>
-        <article class="cake-menu-item">
-          <div class="cake-menu-emoji">❤️</div>
-          <div class="cake-menu-body"><div class="cake-menu-name">Red Velvet</div><div class="cake-menu-desc">Soft red velvet, cream cheese frosting. 1 kg, serves 8-10.</div><div class="cake-menu-foot"><div class="price">₹649</div><button class="add-btn" type="button" data-action="add-cake" data-id="9003" data-name="Red Velvet Cake" data-price="649" data-emoji="❤️">+ Add</button></div></div>
-        </article>
-        <article class="cake-menu-item">
-          <div class="cake-menu-emoji">🍮</div>
-          <div class="cake-menu-body"><div class="cake-menu-name">Butterscotch</div><div class="cake-menu-desc">Butterscotch crunch and caramel. 1 kg, serves 8-10.</div><div class="cake-menu-foot"><div class="price">₹499</div><button class="add-btn" type="button" data-action="add-cake" data-id="9004" data-name="Butterscotch Cake" data-price="499" data-emoji="🍮">+ Add</button></div></div>
-        </article>
-        <article class="cake-menu-item">
-          <div class="cake-menu-emoji">🍍</div>
-          <div class="cake-menu-body"><div class="cake-menu-name">Pineapple Fresh Cream</div><div class="cake-menu-desc">Light sponge, pineapple and cream. 1 kg, serves 8-10.</div><div class="cake-menu-foot"><div class="price">₹449</div><button class="add-btn" type="button" data-action="add-cake" data-id="9005" data-name="Pineapple Fresh Cream Cake" data-price="449" data-emoji="🍍">+ Add</button></div></div>
-        </article>
-        <article class="cake-menu-item">
-          <div class="cake-menu-emoji">🍓</div>
-          <div class="cake-menu-body"><div class="cake-menu-name">Strawberry Fresh Cream</div><div class="cake-menu-desc">Strawberries and fresh cream. 1 kg, serves 8-10.</div><div class="cake-menu-foot"><div class="price">₹549</div><button class="add-btn" type="button" data-action="add-cake" data-id="9006" data-name="Strawberry Fresh Cream Cake" data-price="549" data-emoji="🍓">+ Add</button></div></div>
-        </article>
-        <article class="cake-menu-item">
-          <div class="cake-menu-emoji">🥭</div>
-          <div class="cake-menu-body"><div class="cake-menu-name">Mango Delight</div><div class="cake-menu-desc">Mango cream and fresh mango. 1 kg, serves 8-10.</div><div class="cake-menu-foot"><div class="price">₹599</div><button class="add-btn" type="button" data-action="add-cake" data-id="9007" data-name="Mango Delight Cake" data-price="599" data-emoji="🥭">+ Add</button></div></div>
-        </article>
-        <article class="cake-menu-item">
-          <div class="cake-menu-emoji">🍰</div>
-          <div class="cake-menu-body"><div class="cake-menu-name">Vanilla Buttercream</div><div class="cake-menu-desc">Classic vanilla, buttercream finish. 1 kg, serves 8-10.</div><div class="cake-menu-foot"><div class="price">₹449</div><button class="add-btn" type="button" data-action="add-cake" data-id="9008" data-name="Vanilla Buttercream Cake" data-price="449" data-emoji="🍰">+ Add</button></div></div>
-        </article>
+        {% else %}
+        <p class="cake-form-status">Cakes are being updated. Please check back soon.</p>
+        {% endfor %}
       </div>
       <p class="cake-form-status">Prices are for 1 kg. Need a different size? Use Design Your Own above.</p>
     </div>
@@ -292,6 +275,8 @@
 </main>
 {% endblock %}
 {% block page_js %}
+<script defer src="{{ url_for('static', filename='js/cart-widget.js') }}"></script>
 <script defer src="{{ url_for('static', filename='js/customer.js') }}"></script>
 <script defer src="{{ url_for('static', filename='js/customized-cake.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/floating-widgets.js') }}"></script>
 {% endblock %}

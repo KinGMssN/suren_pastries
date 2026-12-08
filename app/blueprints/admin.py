@@ -5,7 +5,7 @@ from flask import Blueprint, current_app, flash, redirect, render_template, requ
 from flask_login import current_user, login_required, login_user, logout_user
 
 from app.extensions import db, limiter
-from app.auth import verify_totp
+from app.auth import decrypt_totp_secret, encrypt_totp_secret, verify_totp
 from app.models import AdminUser
 
 admin_bp = Blueprint("admin", __name__)
@@ -35,12 +35,18 @@ def login():
         otp_code = request.form.get("otp_code", "").strip()
         user = AdminUser.query.filter_by(username=username).first()
         password_valid = user and user.check_password(password)
-        totp_secret = current_app.config.get("ADMIN_TOTP_SECRET")
-        second_factor_valid = not totp_secret or verify_totp(totp_secret, otp_code)
+        totp_secret = decrypt_totp_secret(user.totp_secret_encrypted, current_app.config["SECRET_KEY"]) if user else None
+        legacy_secret = current_app.config.get("ADMIN_TOTP_SECRET")
+        if not totp_secret:
+            totp_secret = legacy_secret
+        second_factor_required = current_app.config.get("IS_PRODUCTION", False) or bool(totp_secret)
+        second_factor_valid = (not second_factor_required) or verify_totp(totp_secret, otp_code)
 
         if user and user.locked_until and user.locked_until > datetime.utcnow():
             flash("This account is temporarily locked. Please try again later.", "error")
         elif password_valid and second_factor_valid:
+            if user and not user.totp_secret_encrypted and legacy_secret:
+                user.totp_secret_encrypted = encrypt_totp_secret(legacy_secret, current_app.config["SECRET_KEY"])
             user.failed_login_attempts = 0
             user.locked_until = None
             user.invalidate_sessions()
@@ -57,7 +63,7 @@ def login():
             if user:
                 user.failed_login_attempts = (user.failed_login_attempts or 0) + 1
                 if user.failed_login_attempts >= current_app.config["ADMIN_MAX_LOGIN_FAILURES"]:
-                    user.locked_until = datetime.utcnow() + timedelta(hours=24)
+                    user.locked_until = datetime.utcnow() + timedelta(minutes=15)
                 db.session.commit()
             flash("Invalid username or password.", "error")
 

@@ -4,12 +4,13 @@ import json
 import logging
 import os
 import secrets
+import click
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from threading import RLock
 from time import monotonic, perf_counter
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from flask import Flask, g, request, send_from_directory, session
 from flask_cors import CORS
@@ -23,6 +24,7 @@ from app.models import AdminUser
 
 
 STATIC_FOLDER = Path(__file__).resolve().parent.parent / "public" / "static"
+UPLOAD_FOLDER = Path(__file__).resolve().parent.parent / "public" / "uploads"
 SITE_CONTENT_CACHE_TTL = 60
 _site_content_cache_lock = RLock()
 _site_content_cache = {"app": None, "expires_at": 0.0, "values": {}}
@@ -51,6 +53,40 @@ def invalidate_site_content_cache():
 def create_app(config_class=Config):
     app = Flask(__name__, static_folder=None)
     app.config.from_object(config_class)
+
+    class _JSONFormatter(logging.Formatter):
+        def format(self, record):
+            from flask import has_request_context
+            payload = {
+                "timestamp": datetime.utcnow().isoformat(timespec="milliseconds") + "Z",
+                "level": record.levelname,
+                "logger": record.name,
+                "message": record.getMessage(),
+            }
+            if has_request_context():
+                payload["request_id"] = getattr(g, "request_id", None)
+            return json.dumps(payload, ensure_ascii=False)
+
+    if not app.logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(_JSONFormatter())
+        app.logger.addHandler(handler)
+    app.logger.setLevel(logging.INFO)
+
+    sentry_dsn = app.config.get("SENTRY_DSN") or os.environ.get("SENTRY_DSN")
+    if sentry_dsn:
+        try:
+            import sentry_sdk
+            def scrub_sentry_event(event, _hint):
+                event.pop("user", None)
+                request_data = event.get("request")
+                if isinstance(request_data, dict):
+                    for key in ("data", "cookies", "headers", "query_string", "env"):
+                        request_data.pop(key, None)
+                return event
+            sentry_sdk.init(dsn=sentry_dsn, send_default_pii=False, before_send=scrub_sentry_event)
+        except ImportError:
+            app.logger.warning("SENTRY_DSN is set but sentry-sdk is not installed.")
     app.config.setdefault(
         "RATELIMIT_STORAGE_URI",
         app.config.get("REDIS_URL") or os.environ.get("REDIS_URL") or "memory://",
@@ -73,6 +109,13 @@ def create_app(config_class=Config):
         endpoint="static",
         view_func=serve_static_file,
     )
+
+    @app.get("/uploads/<path:filename>")
+    def serve_uploaded_image(filename):
+        folder = Path(app.config.get("IMAGE_STORAGE_DIR", UPLOAD_FOLDER))
+        if not folder.is_absolute():
+            folder = Path(app.root_path).parent / folder
+        return send_from_directory(folder, filename)
 
     @app.url_defaults
     def fingerprint_static_urls(endpoint, values):
@@ -139,6 +182,19 @@ def create_app(config_class=Config):
         origins=[app.config["FRONTEND_ORIGIN"]],
     )
 
+    @app.after_request
+    def cache_public_pages_and_invalidate_menu(response):
+        if request.path in {"/home", "/menu", "/customized-cake", "/api/menu"} and response.status_code == 200:
+            response.headers["Cache-Control"] = "public, s-maxage=60, stale-while-revalidate=300"
+        if (request.method in {"POST", "PUT", "PATCH", "DELETE"}
+                and response.status_code < 400
+                and (request.path.startswith("/api/admin/menu")
+                     or request.path.startswith("/api/admin/addons")
+                     or request.path == "/api/checkout")):
+            from app.shared_cache import invalidate_menu_cache
+            invalidate_menu_cache()
+        return response
+
     @login_manager.user_loader
     def load_user(user_id):
         user = AdminUser.query.get(int(user_id))
@@ -151,7 +207,6 @@ def create_app(config_class=Config):
     from app.blueprints.admin import admin_bp
 
     app.register_blueprint(main_bp)
-    csrf.exempt(api_bp)
     app.register_blueprint(api_bp, url_prefix="/api")
     app.register_blueprint(admin_bp, url_prefix="/admin")
 
@@ -164,6 +219,58 @@ def create_app(config_class=Config):
             print(f"Applied database migrations: {', '.join(applied)}")
         else:
             print("Database schema is already up to date.")
+
+    @app.cli.command("reconcile-payments")
+    def reconcile_payments_command():
+        """Reconcile online orders against Razorpay outside the write transaction."""
+        from app.models import Order
+        from app.blueprints.api import RazorpayGatewayError, _razorpay_request
+        cutoff = datetime.utcnow().timestamp() - 300
+        rows = Order.query.filter(
+            Order.channel == "online", Order.payment_status == "pending",
+            Order.razorpay_order_id.isnot(None),
+        ).all()
+        order_ids = [row.id for row in rows if row.created_at and row.created_at.timestamp() <= cutoff]
+        db.session.rollback()
+        updated = 0
+        for order_id in order_ids:
+            order = db.session.get(Order, order_id)
+            if not order or not order.razorpay_order_id:
+                continue
+            remote_id = order.razorpay_order_id
+            db.session.rollback()
+            try:
+                remote = _razorpay_request("GET", f"/orders/{remote_id}")
+            except RazorpayGatewayError:
+                current_app.logger.warning("Payment reconciliation lookup failed for order id %s", order_id)
+                continue
+            order = db.session.get(Order, order_id)
+            if order and remote.get("status") == "paid":
+                order.payment_status = "paid"
+                if order.status == "pending":
+                    order.status = "preparing"
+                updated += 1
+                db.session.commit()
+            else:
+                db.session.rollback()
+        print(f"Reconciled {updated} paid order(s) out of {len(order_ids)} awaiting payment.")
+
+    @app.cli.command("admin-enroll-totp")
+    @click.argument("username")
+    def admin_enroll_totp_command(username):
+        """Enroll an admin account and print its one-time authenticator setup URI."""
+        from app.auth import encrypt_totp_secret
+        from app.models import AdminUser
+        user = AdminUser.query.filter_by(username=username).first()
+        if not user:
+            raise click.ClickException("Admin account was not found.")
+        secret = base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
+        user.totp_secret_encrypted = encrypt_totp_secret(secret, app.config["SECRET_KEY"])
+        db.session.commit()
+        account = quote(username)
+        issuer = quote("Suren Pastries")
+        click.echo(f"Authenticator secret for {username}: {secret}")
+        click.echo(f"otpauth://totp/{issuer}:{account}?secret={secret}&issuer={issuer}&digits=6&period=30")
 
     for rule in app.url_map.iter_rules():
         if not rule.endpoint.startswith("api."):
@@ -178,6 +285,25 @@ def create_app(config_class=Config):
             "Preferred-Languages: en\n"
         )
 
+    @app.get("/health")
+    def health_check():
+        checks = {"database": False, "redis": None}
+        try:
+            from sqlalchemy import text
+            db.session.execute(text("SELECT 1"))
+            checks["database"] = True
+        except SQLAlchemyError:
+            db.session.rollback()
+        redis_url = app.config.get("REDIS_URL")
+        if redis_url:
+            try:
+                import redis
+                checks["redis"] = bool(redis.Redis.from_url(redis_url, socket_timeout=2).ping())
+            except Exception:
+                checks["redis"] = False
+        healthy = checks["database"] and checks["redis"] is not False
+        return {"ok": healthy, "checks": checks}, (200 if healthy else 503)
+
     @app.before_request
     def expire_idle_admin_session():
         last_activity = session.get("admin_last_activity")
@@ -188,6 +314,21 @@ def create_app(config_class=Config):
             session.clear()
             return
         session["admin_last_activity"] = now
+
+    @app.before_request
+    def assign_request_id():
+        supplied_id = request.headers.get("X-Request-ID", "")
+        g.request_id = supplied_id[:80] if supplied_id and supplied_id.isascii() else secrets.token_hex(12)
+
+    @app.after_request
+    def attach_request_id(response):
+        response.headers["X-Request-ID"] = getattr(g, "request_id", "")
+        if request.method == "GET" and request.endpoint in {
+            "api.get_menu", "main.index", "main.home", "main.menu", "main.about",
+            "main.customized_cake", "main.privacy", "main.refund_policy", "main.terms",
+        }:
+            response.headers["Cache-Control"] = "public, s-maxage=60, stale-while-revalidate=300"
+        return response
 
     @app.before_request
     def reset_site_content_request_cache():
@@ -288,6 +429,8 @@ def create_app(config_class=Config):
             "POST", "PUT", "PATCH", "DELETE"
         }:
             return
+        if request.endpoint == "api.razorpay_webhook":
+            return
 
         source = request.headers.get("Origin") or request.headers.get("Referer")
         parsed_source = urlsplit(source or "")
@@ -332,7 +475,7 @@ def create_app(config_class=Config):
         _nonce_src = f" 'nonce-{_nonce}'" if _nonce else ""
         script_sources = f"'self'{_nonce_src}"
         style_sources = f"'self'{_nonce_src}"
-        image_sources = "'self' data:"
+        image_sources = "'self' data: https://*.public.blob.vercel-storage.com"
         connect_sources = "'self'"
         frame_sources = "'none'"
         if request.endpoint == "main.track":

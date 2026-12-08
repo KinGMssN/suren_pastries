@@ -5,6 +5,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from flask_login import UserMixin
 from werkzeug.security import check_password_hash, generate_password_hash
+from sqlalchemy import Numeric
 
 from app.extensions import db
 
@@ -20,6 +21,7 @@ class AdminUser(UserMixin, db.Model):
     failed_login_attempts = db.Column(db.Integer, nullable=False, default=0)
     locked_until = db.Column(db.DateTime, nullable=True)
     session_version = db.Column(db.Integer, nullable=False, default=0)
+    totp_secret_encrypted = db.Column(db.Text, nullable=True)
 
     @property
     def is_menu_admin(self):
@@ -45,6 +47,7 @@ class Category(db.Model):
     items = db.relationship(
         "MenuItem", backref="category", lazy=True, cascade="all, delete-orphan"
     )
+    addon_mappings = db.relationship("CategoryAddon", lazy="selectin", cascade="all, delete-orphan")
 
     def __repr__(self):
         return f"<Category {self.name}>"
@@ -56,7 +59,7 @@ class MenuItem(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(120), nullable=False)
     description = db.Column(db.String(300), default="")
-    price = db.Column(db.Integer, nullable=False)  # stored in rupees, whole numbers
+    price = db.Column(Numeric(10, 2), nullable=False)  # rupees; Decimal throughout
     emoji = db.Column(db.String(10), default="🍽️")
     tag = db.Column(db.String(40), default="")
     stock_quantity = db.Column(db.Integer, nullable=True)  # NULL denotes unlimited stock.
@@ -66,6 +69,7 @@ class MenuItem(db.Model):
     image_data = db.Column(db.Text, nullable=True)  # base64 data URI (data:image/png;base64,...), overrides emoji when set
     category_id = db.Column(db.Integer, db.ForeignKey("categories.id"), nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    addon_mappings = db.relationship("MenuItemAddon", lazy="selectin", cascade="all, delete-orphan")
 
     def to_dict(self):
         return {
@@ -83,6 +87,50 @@ class MenuItem(db.Model):
             ),
             "is_special": self.is_special,
         }
+
+
+class MenuItemSize(db.Model):
+    __tablename__ = "menu_item_sizes"
+
+    id = db.Column(db.Integer, primary_key=True)
+    menu_item_id = db.Column(db.Integer, db.ForeignKey("menu_items.id"), nullable=False, index=True)
+    name = db.Column(db.String(60), nullable=False)
+    price = db.Column(Numeric(10, 2), nullable=False)
+    is_default = db.Column(db.Boolean, nullable=False, default=False)
+    display_order = db.Column(db.Integer, nullable=False, default=0)
+    is_available = db.Column(db.Boolean, nullable=False, default=True)
+    menu_item = db.relationship("MenuItem", backref=db.backref("sizes", lazy="selectin", cascade="all, delete-orphan"))
+
+
+class Addon(db.Model):
+    __tablename__ = "addons"
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(80), nullable=False, unique=True)
+    price = db.Column(Numeric(10, 2), nullable=False)
+    is_available = db.Column(db.Boolean, nullable=False, default=True)
+    display_order = db.Column(db.Integer, nullable=False, default=0)
+
+
+class MenuItemAddon(db.Model):
+    __tablename__ = "menu_item_addons"
+
+    id = db.Column(db.Integer, primary_key=True)
+    menu_item_id = db.Column(db.Integer, db.ForeignKey("menu_items.id"), nullable=False, index=True)
+    addon_id = db.Column(db.Integer, db.ForeignKey("addons.id"), nullable=False, index=True)
+    size_id = db.Column(db.Integer, db.ForeignKey("menu_item_sizes.id"), nullable=True, index=True)
+    price = db.Column(Numeric(10, 2), nullable=True)
+    addon = db.relationship("Addon")
+
+
+class CategoryAddon(db.Model):
+    __tablename__ = "category_addons"
+
+    id = db.Column(db.Integer, primary_key=True)
+    category_id = db.Column(db.Integer, db.ForeignKey("categories.id"), nullable=False, index=True)
+    addon_id = db.Column(db.Integer, db.ForeignKey("addons.id"), nullable=False, index=True)
+    price = db.Column(Numeric(10, 2), nullable=True)
+    addon = db.relationship("Addon")
 
 
 class TeamMember(db.Model):
@@ -240,7 +288,7 @@ class Order(db.Model):
     __tablename__ = "orders"
 
     id = db.Column(db.Integer, primary_key=True)
-    order_number = db.Column(db.String(20), unique=True, nullable=False)
+    order_number = db.Column(db.String(40), unique=True, nullable=False)
     idempotency_key = db.Column(db.String(64), unique=True, nullable=True)
     customer_name = db.Column(db.String(120), default="Guest")
     customer_phone = db.Column(db.String(30), default="")
@@ -261,11 +309,11 @@ class Order(db.Model):
     delivered_at = db.Column(db.DateTime, nullable=True)
     cod_collected = db.Column(db.Boolean, default=False)  # only meaningful when channel == "cod"
 
-    subtotal = db.Column(db.Integer, default=0)
-    delivery_fee = db.Column(db.Integer, default=0)
-    tax = db.Column(db.Integer, default=0)
-    discount = db.Column(db.Integer, default=0)
-    total = db.Column(db.Integer, default=0)
+    subtotal = db.Column(Numeric(10, 2), default=0)
+    delivery_fee = db.Column(Numeric(10, 2), default=0)
+    tax = db.Column(Numeric(10, 2), default=0)
+    discount = db.Column(Numeric(10, 2), default=0)
+    total = db.Column(Numeric(10, 2), default=0)
     coupon_code = db.Column(db.String(30), nullable=True)
 
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
@@ -280,12 +328,15 @@ class Order(db.Model):
 
     @staticmethod
     def generate_order_number():
-        return "SP" + secrets.token_hex(9).upper()
+        return "SP" + secrets.token_hex(16).upper()
     
     def item_count(self):
         return sum(i.qty for i in self.items)
 
     def to_dict(self):
+        def amount(value):
+            value = Decimal(value or 0)
+            return int(value) if value == value.to_integral_value() else str(value)
         cake_details = (
             json.loads(self.custom_cake_details)
             if self.custom_cake_details else None
@@ -304,11 +355,11 @@ class Order(db.Model):
             "payment_status": self.payment_status,
             "custom_cake_details": cake_details,
             "quote_confirmed": self.quote_confirmed,
-            "subtotal": self.subtotal,
-            "delivery_fee": self.delivery_fee,
-            "tax": self.tax,
-            "discount": self.discount,
-            "total": self.total,
+            "subtotal": amount(self.subtotal),
+            "delivery_fee": amount(self.delivery_fee),
+            "tax": amount(self.tax),
+            "discount": amount(self.discount),
+            "total": amount(self.total),
             "item_count": self.item_count(),
             "created_at": self.created_at.strftime("%d %b %Y, %I:%M %p"),
             "updated_at": (
@@ -333,6 +384,15 @@ class DashboardExportLog(db.Model):
     admin_username = db.Column(db.String(80), nullable=False)
 
 
+class PaymentWebhookEvent(db.Model):
+    __tablename__ = "payment_webhook_events"
+
+    id = db.Column(db.Integer, primary_key=True)
+    event_id = db.Column(db.String(120), nullable=False, unique=True)
+    event_type = db.Column(db.String(40), nullable=False)
+    received_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+
 class OrderItem(db.Model):
     __tablename__ = "order_items"
 
@@ -340,9 +400,20 @@ class OrderItem(db.Model):
     order_id = db.Column(db.Integer, db.ForeignKey("orders.id"), nullable=False)
     menu_item_id = db.Column(db.Integer, db.ForeignKey("menu_items.id"), nullable=True)
     name = db.Column(db.String(120), nullable=False)  # snapshot at time of order
-    price = db.Column(db.Integer, nullable=False)      # snapshot at time of order
+    price = db.Column(Numeric(10, 2), nullable=False)  # snapshot of base/size price
+    size_name = db.Column(db.String(60), nullable=True)
+    size_price = db.Column(Numeric(10, 2), nullable=True)
+    addons = db.Column(db.JSON, nullable=False, default=list)
     emoji = db.Column(db.String(10), default="🍽️")
     qty = db.Column(db.Integer, default=1)
+
+    @property
+    def display_name(self):
+        name = self.name + (f" ({self.size_name})" if self.size_name else "")
+        addon_names = [entry.get("name") for entry in (self.addons or []) if entry.get("name")]
+        if addon_names:
+            name += " + " + ", ".join(addon_names)
+        return name
 
 
 class SiteContent(db.Model):

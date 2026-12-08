@@ -1,6 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "regions": ["bom1"],
+  "crons": [
+    { "path": "/api/cron/reconcile-payments", "schedule": "*/5 * * * *" }
+  ],
   "functions": {
     "wsgi.py": {
       "excludeFiles": "{tests/**,scripts/**,instance/**,docker-compose.yml,requirements-dev.txt,.venv/**,.pytest_cache/**,**/__pycache__/**}",

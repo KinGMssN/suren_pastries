@@ -126,6 +126,7 @@
         <div class="page-title">Menu editor</div>
         <div class="top-actions">
           <button class="btn-sm btn-outline" data-action="import-menu">Load CSV menu</button>
+          <button class="btn-sm btn-outline" data-action="show-addon-modal">Manage add-ons</button>
           <button class="btn-sm btn-primary" data-action="show-modal">+ Add item</button>
         </div>
       </div>
@@ -227,6 +228,8 @@
       <div class="form-group"><label class="form-label">Price (₹)</label><input class="form-input" id="mi-price" type="number" placeholder="280"/></div>
     </div>
     <div class="form-group"><label class="form-label">Description</label><input class="form-input" id="mi-description" placeholder="Brief description..."/></div>
+    <div class="form-group"><label class="form-label" for="mi-sizes">Sizes (JSON; one default maximum)</label><textarea class="form-input" id="mi-sizes" rows="3" placeholder='[{"name":"Small","price":"120.00","is_default":true},{"name":"Large","price":"220.00"}]'></textarea></div>
+    <div class="form-group"><label class="form-label" for="mi-addons">Item add-ons (JSON; optional size_prices keyed by size name)</label><textarea class="form-input" id="mi-addons" rows="3" placeholder='[{"name":"Extra cheese","price":"20.00","size_prices":{"Large":"30.00"}}]'></textarea></div>
     <div class="form-row">
       <div class="form-group"><label class="form-label">Category</label>
         <input class="form-input" list="category-list" id="mi-category" placeholder="Starters, Mains, Breads, Desserts, Drinks…"/>
@@ -254,6 +257,28 @@
     <div class="modal-footer">
       <button class="btn-sm btn-outline" data-action="hide-modal">Cancel</button>
       <button class="btn-sm btn-primary" data-action="submit-menu-item">Save item</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="addonModal">
+  <div class="modal">
+    <h3>Manage add-ons</h3>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label" for="ad-select">Existing add-on</label><select class="form-input" id="ad-select" data-action="select-addon"><option value="">New add-on</option></select></div>
+      <div class="form-group" style="justify-content:end"><button class="btn-sm btn-outline" type="button" data-action="new-addon">+ New add-on</button></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label" for="ad-name">Name</label><input class="form-input" id="ad-name" maxlength="80" placeholder="Extra cheese"/></div>
+      <div class="form-group"><label class="form-label" for="ad-price">Default price (₹)</label><input class="form-input" id="ad-price" type="number" min="0" step="0.01"/></div>
+    </div>
+    <div class="form-group"><label class="form-label">Apply to items</label><div id="ad-items" style="max-height:180px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:8px"></div></div>
+    <div class="form-group"><label class="form-label">Apply to categories</label><div id="ad-categories" style="max-height:140px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:8px"></div></div>
+    <div class="form-group" style="flex-direction:row;align-items:center;gap:8px;display:flex"><input type="checkbox" id="ad-available" checked style="width:auto"/><label class="form-label" for="ad-available" style="margin:0">Available</label></div>
+    <div class="modal-footer">
+      <button class="btn-sm btn-outline" data-action="hide-addon-modal">Close</button>
+      <button class="btn-sm me-del" data-action="delete-addon" id="ad-delete" hidden>Delete add-on</button>
+      <button class="btn-sm btn-primary" data-action="save-addon">Save add-on</button>
     </div>
   </div>
 </div>

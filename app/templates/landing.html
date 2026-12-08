@@ -96,7 +96,11 @@
         <div class="dish-desc">{{ d.description }}</div>
         <div class="dish-foot">
           <div class="dish-price">₹{{ d.price }}</div>
+          {% if d.sizes or d.addon_mappings or d.category.addon_mappings %}
+          <a class="dish-add" aria-label="Choose options for {{ d.name }}" href="{{ url_for('main.menu') }}">Choose options</a>
+          {% else %}
           <button class="dish-add" aria-label="Add {{ d.name }} to cart" data-action="add-cart" data-id="{{ d.id }}" data-name="{{ d.name }}" data-price="{{ d.price }}" data-emoji="{{ d.emoji }}">+ Add</button>
+          {% endif %}
         </div>
       </div>
     </div>

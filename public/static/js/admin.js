@@ -58,6 +58,11 @@ document.addEventListener('click', (e) => {
     case 'set-tab': setTab(el.dataset.tab, el); break;
     case 'goto-tab': setTab(el.dataset.tab, document.querySelector(`[data-tab="${el.dataset.tab}"]`)); break;
     case 'show-modal': showModal(); break;
+    case 'show-addon-modal': openAddonManager(); break;
+    case 'hide-addon-modal': hideAddonManager(); break;
+    case 'new-addon': resetAddonForm(); break;
+    case 'save-addon': saveAddon(); break;
+    case 'delete-addon': deleteAddon(); break;
     case 'import-menu': importMenu(); break;
     case 'hide-modal': hideModal(); break;
     case 'submit-menu-item': submitMenuItem(); break;
@@ -102,6 +107,9 @@ document.addEventListener('change', (e) => {
   }
   if (el.dataset.action === 'reload-orders') {
     loadOrders();
+  }
+  if (el.dataset.action === 'select-addon') {
+    showAddonInForm(parseInt(el.value, 10) || null);
   }
 });
 
@@ -493,6 +501,8 @@ function showModal() {
   pendingImageData = null;
   document.getElementById('menu-modal-title').textContent = 'Add menu item';
   ['id', 'name', 'price', 'description', 'category', 'tag', 'emoji'].forEach(f => document.getElementById('mi-' + f).value = '');
+  document.getElementById('mi-sizes').value = '[]';
+  document.getElementById('mi-addons').value = '[]';
   document.getElementById('mi-stock-quantity').value = '0';
   document.getElementById('mi-image-file').value = '';
   document.getElementById('mi-image-preview').style.display = 'none';
@@ -508,6 +518,8 @@ function openEditModal(item) {
   document.getElementById('mi-name').value = item.name;
   document.getElementById('mi-price').value = item.price;
   document.getElementById('mi-description').value = item.desc || '';
+  document.getElementById('mi-sizes').value = JSON.stringify(item.sizes || [], null, 2);
+  document.getElementById('mi-addons').value = JSON.stringify(item.addons || [], null, 2);
   document.getElementById('mi-category').value = item.category || '';
   document.getElementById('mi-tag').value = item.tag || '';
   document.getElementById('mi-emoji').value = item.emoji || '';
@@ -544,6 +556,12 @@ async function submitMenuItem() {
     is_special: document.getElementById('mi-is-special').checked,
     stock_quantity: stockQuantity,
   };
+  try {
+    payload.sizes = JSON.parse(document.getElementById('mi-sizes').value || '[]');
+    payload.addons = JSON.parse(document.getElementById('mi-addons').value || '[]');
+  } catch (_error) {
+    toast('Sizes and add-ons must be valid JSON'); return;
+  }
   if (pendingImageData) payload.image = pendingImageData;
   if (!payload.name || !payload.category || !payload.price) {
     toast('Name, category and price are required'); return;
@@ -579,6 +597,79 @@ async function deleteMenuItem(id) {
   catch (err) { toast(err.message); }
 }
 
+let addonCatalog = [];
+let addonMenuItems = [];
+let addonCategories = [];
+let editingAddonId = null;
+
+async function openAddonManager() {
+  document.getElementById('addonModal').classList.add('show');
+  try {
+    addonCatalog = await api('/addons');
+    addonMenuItems = [];
+    for (let page = 1; page <= 20; page++) {
+      const rows = await api(`/menu?page=${page}`);
+      addonMenuItems.push(...rows.filter(row => row.is_available));
+      if (rows.length < 50) break;
+    }
+    const categories = new Map();
+    addonMenuItems.forEach(item => categories.set(item.category_id, item.category));
+    addonCategories = [...categories.entries()].map(([id, name]) => ({ id: Number(id), name })).sort((a, b) => a.name.localeCompare(b.name));
+    document.getElementById('ad-select').innerHTML = '<option value="">New add-on</option>' +
+      addonCatalog.map(addon => `<option value="${addon.id}">${escapeHtml(addon.name)}${addon.is_available ? '' : ' (unavailable)'}</option>`).join('');
+    showAddonInForm(addonCatalog[0]?.id || null);
+  } catch (err) { toast(err.message || 'Could not load add-ons'); }
+}
+
+function renderAddonTargets(itemIds = [], categoryIds = []) {
+  document.getElementById('ad-items').innerHTML = addonMenuItems.map(item =>
+    `<label style="display:flex;gap:8px;padding:3px"><input type="checkbox" value="${item.id}" ${itemIds.includes(item.id) ? 'checked' : ''} style="width:auto"/><span>${escapeHtml(item.name)} · #${item.id}</span></label>`
+  ).join('') || '<span>No available items</span>';
+  document.getElementById('ad-categories').innerHTML = addonCategories.map(category =>
+    `<label style="display:flex;gap:8px;padding:3px"><input type="checkbox" value="${category.id}" ${categoryIds.includes(category.id) ? 'checked' : ''} style="width:auto"/><span>${escapeHtml(category.name)} · #${category.id}</span></label>`
+  ).join('') || '<span>No categories</span>';
+}
+
+function showAddonInForm(id) {
+  editingAddonId = id;
+  const addon = addonCatalog.find(row => row.id === id);
+  document.getElementById('ad-select').value = addon ? String(addon.id) : '';
+  document.getElementById('ad-name').value = addon?.name || '';
+  document.getElementById('ad-price').value = addon?.price || '';
+  document.getElementById('ad-available').checked = addon ? addon.is_available : true;
+  document.getElementById('ad-delete').hidden = !addon;
+  renderAddonTargets(addon?.item_ids || [], addon?.category_ids || []);
+}
+
+function resetAddonForm() { showAddonInForm(null); }
+function hideAddonManager() { document.getElementById('addonModal').classList.remove('show'); }
+
+async function saveAddon() {
+  const item_ids = [...document.querySelectorAll('#ad-items input:checked')].map(input => Number(input.value));
+  const category_ids = [...document.querySelectorAll('#ad-categories input:checked')].map(input => Number(input.value));
+  const payload = {
+    name: document.getElementById('ad-name').value.trim(),
+    price: document.getElementById('ad-price').value,
+    is_available: document.getElementById('ad-available').checked,
+    item_ids, category_ids,
+  };
+  if (!payload.name || payload.price === '') { toast('Enter an add-on name and price'); return; }
+  try {
+    if (editingAddonId) await api(`/addons/${editingAddonId}`, { method: 'PUT', body: JSON.stringify(payload) });
+    else await api('/addons', { method: 'POST', body: JSON.stringify(payload) });
+    toast('Add-on saved'); await openAddonManager();
+  } catch (err) { toast(err.message); }
+}
+
+async function deleteAddon() {
+  if (!editingAddonId || !confirm('Remove this add-on from all items and categories?')) return;
+  try {
+    await api(`/addons/${editingAddonId}`, { method: 'DELETE' });
+    toast('Add-on removed'); await openAddonManager();
+  } catch (err) { toast(err.message); }
+}
+
+document.getElementById('addonModal').addEventListener('click', e => { if (e.target === document.getElementById('addonModal')) hideAddonManager(); });
 document.getElementById('modal').addEventListener('click', e => { if (e.target === document.getElementById('modal')) hideModal(); });
 
 // ───────────────────────── offers / coupons ─────────────────────────

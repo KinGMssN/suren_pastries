@@ -1,0 +1,42 @@
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  sqlite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -q -m "not postgres"
+      - run: pip-audit -r requirements.txt
+      - run: ruff check app migrations scripts tests --select E9,F63,F7,F82
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: suren
+          POSTGRES_PASSWORD: suren
+          POSTGRES_DB: suren_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U suren -d suren_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -q -m postgres
+        env:
+          TEST_POSTGRES_URL: postgresql+psycopg://suren:suren@localhost:5432/suren_test

@@ -2,7 +2,8 @@ from sqlalchemy import inspect, text
 
 from app import create_app
 from app.extensions import db
-from migrations.runner import upgrade
+from migrations.runner import _add_sizes_addons_and_order_snapshots, upgrade
+from app.models import Addon, Category, MenuItem, MenuItemSize, Order, OrderItem
 
 from conftest import TestConfig
 
@@ -23,12 +24,16 @@ def test_versioned_migrations_create_schema_and_are_idempotent(app):
             "add_customer_password_column",
             "add_dashboard_export_tracking",
             "add_performance_indexes",
+            "add_menu_sizes_addons_and_order_snapshots",
+            "add_numeric_money_and_active_order_constraint",
+            "add_payment_webhook_event_deduplication",
+            "add_per_user_admin_totp_secret",
         ]
         assert upgrade() == []
         versions = db.session.execute(
             text("SELECT version FROM schema_migrations ORDER BY version")
         ).scalars().all()
-        assert versions == [1, 2, 3, 4, 5, 6, 7]
+        assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
         assert "stock_quantity" in {
             column["name"] for column in inspect(db.engine).get_columns("menu_items")
         }
@@ -86,6 +91,10 @@ def test_column_migration_upgrades_legacy_tables(app):
             "add_customer_password_column",
             "add_dashboard_export_tracking",
             "add_performance_indexes",
+            "add_menu_sizes_addons_and_order_snapshots",
+            "add_numeric_money_and_active_order_constraint",
+            "add_payment_webhook_event_deduplication",
+            "add_per_user_admin_totp_secret",
         ]
         inspector = inspect(db.engine)
         expected = {
@@ -94,6 +103,7 @@ def test_column_migration_upgrades_legacy_tables(app):
                 "failed_login_attempts",
                 "locked_until",
                 "session_version",
+                "totp_secret_encrypted",
             },
             "customers": {"otp_hash", "otp_expires_at", "otp_attempts", "password_hash"},
             "delivery_people": {"password_hash"},
@@ -118,3 +128,36 @@ def test_column_migration_upgrades_legacy_tables(app):
             and index.get("column_names") == ["idempotency_key"]
             for index in inspector.get_indexes("orders")
         )
+
+
+def test_legacy_variant_migration_preserves_order_foreign_keys_and_builds_options(app):
+    from app.models import CategoryAddon, MenuItemAddon
+    with app.app_context():
+        db.drop_all()
+        db.create_all()
+        for model in (CategoryAddon, MenuItemAddon, MenuItemSize, Addon):
+            model.__table__.drop(db.engine, checkfirst=True)
+        category = Category(name="Legacy pizza")
+        db.session.add(category); db.session.flush()
+        small = MenuItem(name="Legacy Pizza (Small)", price=100, category_id=category.id)
+        large = MenuItem(name="Legacy Pizza (Large)", price=200, category_id=category.id)
+        extra_small = MenuItem(name="Legacy Pizza (Small) + Extra Cheese", price=130, category_id=category.id)
+        extra_large = MenuItem(name="Legacy Pizza (Large) + Extra Cheese", price=230, category_id=category.id)
+        db.session.add_all([small, large, extra_small, extra_large]); db.session.flush()
+        order = Order(order_number="SPLEGACY", status="delivered", subtotal=200, total=200)
+        db.session.add(order); db.session.flush()
+        old_line = OrderItem(order_id=order.id, menu_item_id=large.id, name=large.name, price=200, qty=1)
+        db.session.add(old_line); db.session.commit()
+        large_id, line_id = large.id, old_line.id
+        with db.engine.begin() as connection:
+            _add_sizes_addons_and_order_snapshots(connection)
+        db.session.expire_all()
+        sizes = MenuItemSize.query.filter_by(menu_item_id=small.id).order_by(MenuItemSize.display_order).all()
+        assert [(size.name, size.price) for size in sizes] == [("Small", 100), ("Large", 200)]
+        assert MenuItem.query.get(large_id).is_available is False
+        addon = Addon.query.filter_by(name="Extra Cheese").one()
+        assert addon.price == 30
+        saved_line = db.session.get(OrderItem, line_id)
+        assert saved_line.menu_item_id == large_id
+        assert saved_line.name == "Legacy Pizza (Large)"
+        assert saved_line.price == 200

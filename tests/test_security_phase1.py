@@ -11,12 +11,15 @@ from app.extensions import db
 from app.blueprints import api as api_module
 from app.models import (
     AdminUser,
+    Addon,
     Category,
     Coupon,
     Customer,
     CustomerAddress,
     DeliveryPerson,
     MenuItem,
+    MenuItemAddon,
+    MenuItemSize,
     Order,
     OrderItem,
     SiteContent,
@@ -402,6 +405,57 @@ def test_checkout_rejects_client_prices_and_invalid_quantities(app, client):
         assert created.items[0].name == "Server-priced pastry"
         assert created.items[0].price == 120
         assert Order.query.count() == 2
+
+
+def test_checkout_sizes_addons_are_server_priced_and_snapshotted(app, client):
+    from decimal import Decimal
+    with app.app_context():
+        category = Category(name="Options category")
+        customer = Customer(phone="1234567890", name="Options customer")
+        db.session.add_all([category, customer]); db.session.flush()
+        item = MenuItem(name="Option pastry", price=100, category_id=category.id, is_available=True, in_stock=True)
+        db.session.add(item); db.session.flush()
+        small = MenuItemSize(menu_item_id=item.id, name="Small", price=Decimal("200.00"), is_default=True, display_order=0)
+        size = MenuItemSize(menu_item_id=item.id, name="Large", price=Decimal("250.00"), display_order=1)
+        cheese = Addon(name="Test cheese", price=Decimal("10.00"))
+        forbidden = Addon(name="Not allowed", price=Decimal("1.00"))
+        db.session.add_all([small, size, cheese, forbidden]); db.session.flush()
+        db.session.add(MenuItemAddon(menu_item_id=item.id, addon_id=cheese.id, size_id=small.id, price=Decimal("10.00")))
+        db.session.add(MenuItemAddon(menu_item_id=item.id, addon_id=cheese.id, size_id=size.id, price=Decimal("30.00")))
+        address = CustomerAddress(customer_id=customer.id, address_line="Options address", city="City", pincode="123456")
+        db.session.add(address); db.session.commit()
+        customer_id, item_id, small_id, size_id, addon_id, forbidden_id, address_id = customer.id, item.id, small.id, size.id, cheese.id, forbidden.id, address.id
+
+    with client.session_transaction() as browser_session:
+        browser_session["customer_id"] = customer_id
+    headers = {"Idempotency-Key": "size-addon-snapshot-key-01"}
+    common = {"channel": "cod", "phone": "1234567890", "address_id": address_id}
+    invalid = client.post("/api/checkout", json={**common, "items": [{"item_id": item_id, "size_id": size_id, "addon_ids": [forbidden_id], "quantity": 1}]}, headers=headers)
+    assert invalid.status_code == 400
+    valid = client.post("/api/checkout", json={**common, "items": [
+        {"item_id": item_id, "size_id": small_id, "addon_ids": [addon_id], "quantity": 1},
+        {"item_id": item_id, "size_id": size_id, "addon_ids": [addon_id], "quantity": 2},
+    ]}, headers=headers)
+    assert valid.status_code == 200
+    with app.app_context():
+        order = Order.query.one()
+        line = next(row for row in order.items if row.size_name == "Large")
+        small_line = next(row for row in order.items if row.size_name == "Small")
+        assert order.subtotal == Decimal("770.00")
+        assert small_line.price == Decimal("210.00")
+        assert line.price == Decimal("280.00")
+        assert line.size_name == "Large"
+        assert line.size_price == Decimal("250.00")
+        assert line.addons == [{"name": "Test cheese", "unit_price": "30.00"}]
+        size = db.session.get(MenuItemSize, size_id)
+        addon = db.session.get(Addon, addon_id)
+        size.name, size.price = "Family", Decimal("400.00")
+        addon.name, addon.price = "Updated cheese", Decimal("50.00")
+        db.session.commit()
+        db.session.expire_all()
+        saved_line = OrderItem.query.filter_by(size_name="Large").one()
+        assert saved_line.display_name == "Option pastry (Large) + Test cheese"
+        assert saved_line.addons[0]["unit_price"] == "30.00"
 
 
 def test_checkout_rolls_back_order_when_commit_fails(app, client, monkeypatch):
@@ -1314,3 +1368,14 @@ def test_admin_must_set_stock_for_new_menu_items(app, client):
     )
     assert updated.status_code == 200
     assert updated.get_json()["item"]["in_stock"] is False
+
+
+def test_api_csrf_is_required_but_razorpay_webhook_is_exempt(app, client):
+    app.config["WTF_CSRF_ENABLED"] = True
+
+    protected = client.post("/api/coupon/apply", json={"code": "TEST"})
+    assert protected.status_code == 400
+    assert "CSRF" in protected.get_data(as_text=True)
+
+    webhook = client.post("/api/payments/razorpay/webhook", json={})
+    assert webhook.status_code == 503  # Handler reached; webhook secret is not configured.

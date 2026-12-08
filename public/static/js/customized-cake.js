@@ -317,25 +317,5 @@
     });
   }
 
-  /* Cakes Menu: same localStorage cart as the Menu page, no backend */
-  document.addEventListener('click', e => {
-    const el = e.target.closest('[data-action="add-cake"]');
-    if (!el) return;
-    const id = parseInt(el.dataset.id, 10);
-    const name = el.dataset.name;
-    const price = parseFloat(el.dataset.price);
-    const emoji = el.dataset.emoji || '🍰';
-    let cart = [];
-    try { cart = JSON.parse(localStorage.getItem('surenPastriesCart')) || []; } catch (err) { cart = []; }
-    const existing = cart.find(i => i.id === id);
-    if (existing) existing.qty++;
-    else cart.push({ id, name, price, qty: 1, emoji });
-    localStorage.setItem('surenPastriesCart', JSON.stringify(cart));
-    localStorage.setItem('cartCount', cart.reduce((s, i) => s + i.qty, 0));
-    const old = el.textContent;
-    el.textContent = '✓ Added';
-    el.style.background = '#4CAF50';
-    setTimeout(() => { el.textContent = old; el.style.background = ''; }, 2000);
-    if (typeof updateFC === 'function') updateFC();
-  });
+
 })();

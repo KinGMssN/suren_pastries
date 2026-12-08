@@ -43,12 +43,26 @@ class Config:
         database_url = "postgresql+psycopg://" + database_url[len("postgresql://"):]
     SQLALCHEMY_DATABASE_URI = database_url
     SQLALCHEMY_TRACK_MODIFICATIONS = False
+    DB_POOL_MODE = os.environ.get("DB_POOL_MODE", "null" if IS_VERCEL else "queue").lower()
+    DATABASE_POOLER_MODE = os.environ.get("DATABASE_POOLER_MODE", "session").lower()
+    if DB_POOL_MODE not in {"null", "queue"}:
+        raise RuntimeError("DB_POOL_MODE must be 'null' or 'queue'.")
     if SQLALCHEMY_DATABASE_URI.startswith("postgresql+psycopg://"):
-        SQLALCHEMY_ENGINE_OPTIONS = {
-            "poolclass": NullPool,
-            "pool_pre_ping": True,
-            "connect_args": {"prepare_threshold": None},
+        pool_settings = {"pool_pre_ping": True}
+        if DB_POOL_MODE == "null":
+            pool_settings["poolclass"] = NullPool
+        else:
+            pool_settings.update({
+                "pool_size": int(os.environ.get("DB_POOL_SIZE", "5")),
+                "max_overflow": int(os.environ.get("DB_MAX_OVERFLOW", "5")),
+                "pool_recycle": int(os.environ.get("DB_POOL_RECYCLE", "1800")),
+            })
+        # Prepared statements are disabled with transaction poolers (PgBouncer,
+        # Neon, Supabase) because connections can change between transactions.
+        pool_settings["connect_args"] = {
+            "prepare_threshold": None if DATABASE_POOLER_MODE == "transaction" else 5,
         }
+        SQLALCHEMY_ENGINE_OPTIONS = pool_settings
 
     REDIS_URL = os.environ.get("REDIS_URL", "")
     if IS_PRODUCTION and not REDIS_URL:
@@ -83,17 +97,27 @@ class Config:
             )
 
     # Production deployments use HTTPS; local development can use plain HTTP.
-    SESSION_COOKIE_SAMESITE = "None" if IS_PRODUCTION else "Lax"
+    SESSION_COOKIE_SAMESITE = "Lax"
     SESSION_COOKIE_SECURE = IS_PRODUCTION
     REMEMBER_COOKIE_SAMESITE = SESSION_COOKIE_SAMESITE
     REMEMBER_COOKIE_SECURE = SESSION_COOKIE_SECURE
-    PERMANENT_SESSION_LIFETIME = timedelta(hours=2)
-    ADMIN_SESSION_IDLE_TIMEOUT = timedelta(hours=2)
-    ADMIN_MAX_LOGIN_FAILURES = 20
+    PERMANENT_SESSION_LIFETIME = timedelta(minutes=30)
+    ADMIN_SESSION_IDLE_TIMEOUT = timedelta(minutes=int(os.environ.get("ADMIN_SESSION_IDLE_MINUTES", "30")))
+    ADMIN_MAX_LOGIN_FAILURES = int(os.environ.get("ADMIN_MAX_LOGIN_FAILURES", "6"))
     ADMIN_RESET_KEY = os.environ.get("ADMIN_RESET_KEY", "")
     ADMIN_TOTP_SECRET = os.environ.get("ADMIN_TOTP_SECRET", "")
     RAZORPAY_KEY_ID = os.environ.get("RAZORPAY_KEY_ID", "")
     RAZORPAY_KEY_SECRET = os.environ.get("RAZORPAY_KEY_SECRET", "")
+    RAZORPAY_WEBHOOK_SECRET = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "")
+    RAZORPAY_TIMEOUT_SECONDS = float(os.environ.get("RAZORPAY_TIMEOUT_SECONDS", "10"))
+    AUTO_ACCEPT_ORDERS = os.environ.get("AUTO_ACCEPT_ORDERS", "0").lower() in {"1", "true", "yes"}
+    CRON_SECRET = os.environ.get("CRON_SECRET", "")
+    IMAGE_STORAGE = os.environ.get("IMAGE_STORAGE", "local").lower()
+    IMAGE_STORAGE_DIR = os.environ.get("IMAGE_STORAGE_DIR", "public/uploads")
+    VERCEL_BLOB_READ_WRITE_TOKEN = os.environ.get("VERCEL_BLOB_READ_WRITE_TOKEN", "")
+    if IS_PRODUCTION and IMAGE_STORAGE == "local":
+        raise RuntimeError("Production requires IMAGE_STORAGE=vercel-blob; local filesystem uploads are not persistent.")
+    SENTRY_DSN = os.environ.get("SENTRY_DSN", "")
 
     # Business rules (also editable at runtime via the Admin > Content tab,
     # these are just the fallback defaults used to first seed the database)

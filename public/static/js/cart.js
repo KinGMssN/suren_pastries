@@ -1,4 +1,5 @@
-let cart = JSON.parse(localStorage.getItem('surenPastriesCart')) || [];
+let cart = JSON.parse(localStorage.getItem('surenPastriesCart') || '[]');
+if (cart.some(item => !Number.isInteger(item.item_id) || !Array.isArray(item.addon_ids) || !Number.isInteger(item.quantity))) { cart = []; localStorage.setItem('surenPastriesCart', '[]'); localStorage.setItem('cartCount', '0'); }
 let discountAmt = 0;
 let appliedCoupon = null;
 let addresses = [];
@@ -6,13 +7,13 @@ let selectedAddressId = null;
 
 function save() {
   localStorage.setItem('surenPastriesCart', JSON.stringify(cart));
-  localStorage.setItem('cartCount', cart.reduce((s, i) => s + i.qty, 0));
+  localStorage.setItem('cartCount', cart.reduce((s, i) => s + i.quantity, 0));
 }
 
 async function render() {
   const card = document.getElementById('items-card');
   const sum = document.getElementById('summary-card');
-  const count = cart.reduce((s, i) => s + i.qty, 0);
+  const count = cart.reduce((s, i) => s + i.quantity, 0);
   document.getElementById('item-count').textContent = count ? `${count} item${count > 1 ? 's' : ''} in your cart` : 'Your cart is empty';
 
   if (!cart.length) {
@@ -31,14 +32,14 @@ async function render() {
           <div class="ci-note">₹${i.price} each</div>
         </div>
         <div class="ci-right">
-          <div class="ci-price">₹${i.price * i.qty}</div>
+          <div class="ci-price">₹${i.price * i.quantity}</div>
           <div class="qty-ctrl">
-            <button class="qb" aria-label="Decrease quantity of ${i.name}" data-action="change-qty" data-id="${i.id}" data-delta="-1">−</button>
-            <div class="qn">${i.qty}</div>
-            <button class="qb" aria-label="Increase quantity of ${i.name}" data-action="change-qty" data-id="${i.id}" data-delta="1">+</button>
+            <button class="qb" aria-label="Decrease quantity of ${i.name}" data-action="change-qty" data-index="${cart.indexOf(i)}" data-delta="-1">−</button>
+            <div class="qn">${i.quantity}</div>
+            <button class="qb" aria-label="Increase quantity of ${i.name}" data-action="change-qty" data-index="${cart.indexOf(i)}" data-delta="1">+</button>
           </div>
         </div>
-        <button class="del-btn" aria-label="Remove ${i.name} from cart" title="Remove" data-action="remove-item" data-id="${i.id}">✕</button>
+        <button class="del-btn" aria-label="Remove ${i.name} from cart" title="Remove" data-action="remove-item" data-index="${cart.indexOf(i)}">✕</button>
       </div>
     `).join('')}
   `;
@@ -47,7 +48,7 @@ async function render() {
 }
 
 function updateSummary() {
-  const sub = cart.reduce((s, i) => s + i.price * i.qty, 0);
+  const sub = cart.reduce((s, i) => s + i.price * i.quantity, 0);
   const delivery = sub >= 499 ? 0 : 40;
   const tax = Math.floor(sub * 0.05 + 0.5);
   const total = Math.max(sub + delivery + tax - discountAmt, 0);
@@ -144,20 +145,20 @@ async function renderCheckoutArea() {
   `;
 }
 
-function change(id, d) {
-  const i = cart.find(x => x.id === id);
+function change(index, d) {
+  const i = cart[index];
   if (!i) return;
-  i.qty += d;
-  if (i.qty <= 0) cart = cart.filter(x => x.id !== id);
+  i.quantity += d;
+  if (i.quantity <= 0) cart.splice(index, 1);
   save(); render();
 }
-function remove(id) { cart = cart.filter(x => x.id !== id); save(); render(); }
+function remove(index) { cart.splice(index, 1); save(); render(); }
 function clearCart() { cart = []; discountAmt = 0; appliedCoupon = null; save(); render(); }
 
 async function applyCoupon() {
   const v = document.getElementById('coupon').value.trim().toUpperCase();
   if (!v) { alert('Enter a promo code'); return; }
-  const subtotal = cart.reduce((s, i) => s + i.price * i.qty, 0);
+  const subtotal = cart.reduce((s, i) => s + i.price * i.quantity, 0);
   try {
     const res = await fetch((window.API_BASE || '') + '/api/coupon/apply', {
       method: 'POST',
@@ -182,7 +183,7 @@ async function checkout(method) {
   if (!selectedAddressId) { alert('Please select a delivery address.'); return; }
 
   const checkoutPayload = {
-    items: cart.map(item => ({ item_id: item.id, qty: item.qty })),
+    items: cart.map(item => ({ item_id: item.item_id, size_id: item.size_id, addon_ids: item.addon_ids, quantity: item.quantity })),
     channel: method,
     coupon_code: appliedCoupon,
     phone: customer.phone,
@@ -243,8 +244,8 @@ document.addEventListener('click', (e) => {
   if (!el) return;
   switch (el.dataset.action) {
     case 'clear-cart': clearCart(); break;
-    case 'change-qty': change(parseInt(el.dataset.id, 10), parseInt(el.dataset.delta, 10)); break;
-    case 'remove-item': remove(parseInt(el.dataset.id, 10)); break;
+    case 'change-qty': change(parseInt(el.dataset.index, 10), parseInt(el.dataset.delta, 10)); break;
+    case 'remove-item': remove(parseInt(el.dataset.index, 10)); break;
     case 'checkout': checkout(el.dataset.method); break;
     case 'apply-coupon': applyCoupon(); break;
     case 'close-modal': closeModal(); break;

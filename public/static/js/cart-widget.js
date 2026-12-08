@@ -1,12 +1,13 @@
 
 function addCart(el, id, name, price, emoji) {
-  let cart = JSON.parse(localStorage.getItem('surenPastriesCart')) || [];
-  let existing = cart.find(i => i.id === id);
-  if (existing) { existing.qty++; }
-  else { cart.push({ id: id, name: name, price: price, qty: 1, emoji: emoji }); }
+  let cart = JSON.parse(localStorage.getItem('surenPastriesCart') || '[]');
+  if (cart.some(i => !Number.isInteger(i.item_id) || !Array.isArray(i.addon_ids))) cart = [];
+  let existing = cart.find(i => i.item_id === id && i.size_id == null && i.addon_ids.length === 0);
+  if (existing) { existing.quantity++; }
+  else { cart.push({ item_id: id, size_id: null, addon_ids: [], quantity: 1, name, price: Number(price), emoji }); }
   localStorage.setItem('surenPastriesCart', JSON.stringify(cart));
 
-  let cartCount = cart.reduce((s, i) => s + i.qty, 0);
+  let cartCount = cart.reduce((s, i) => s + i.quantity, 0);
   localStorage.setItem('cartCount', cartCount);
   const cc = document.getElementById('ccount');
   if (cc) cc.textContent = cartCount;
@@ -29,7 +30,9 @@ function addCart(el, id, name, price, emoji) {
 }
 
 function updateFC() {
-  let c = parseInt(localStorage.getItem('cartCount') || 0);
+  const cart = JSON.parse(localStorage.getItem('surenPastriesCart') || '[]');
+  let c = cart.reduce((sum, item) => sum + (item.quantity || 0), 0);
+  localStorage.setItem('cartCount', c);
   const fc = document.getElementById('nav-cart'), fb = document.getElementById('ccount');
   if (fc && fb) {
     if (c > 0) { fc.style.display = 'flex'; fb.textContent = c; }

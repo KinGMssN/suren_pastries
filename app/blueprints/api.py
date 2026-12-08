@@ -5,6 +5,8 @@ import hmac
 import json
 import re
 import secrets
+import time
+from decimal import InvalidOperation
 from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from functools import wraps
@@ -14,18 +16,23 @@ from urllib.request import Request, urlopen
 
 from flask import Blueprint, current_app, g, jsonify, request, send_file, session
 from flask_login import current_user, login_required, login_user, logout_user
-from sqlalchemy import case, func, inspect as sqlalchemy_inspect
+from flask_wtf.csrf import generate_csrf
+from sqlalchemy import case, func, inspect as sqlalchemy_inspect, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload, load_only, selectinload
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from app.extensions import db,limiter
+from app.extensions import csrf, db, limiter
 from app.menu_data import MENU_DATA
-from app.auth import verify_totp
+from app.storage import store_image_data_uri
+from app.shared_cache import get_menu_cache, set_menu_cache
+from app.auth import decrypt_totp_secret, encrypt_totp_secret, verify_totp
 from app.permissions import menu_access_required, super_admin_required
 from app.models import (
     AdminUser,
+    Addon,
     Category,
+    CategoryAddon,
     Coupon,
     Customer,
     CustomerAddress,
@@ -33,8 +40,11 @@ from app.models import (
     DeliveryPerson,
     DeletedRecord,
     MenuItem,
+    MenuItemAddon,
+    MenuItemSize,
     Order,
     OrderItem,
+    PaymentWebhookEvent,
     ORDER_CHANNELS,
     ORDER_STATUSES,
     SiteContent,
@@ -44,10 +54,30 @@ from app.models import (
 api_bp = Blueprint("api", __name__)
 
 
+@api_bp.route("/csrf-token")
+def csrf_token():
+    response = jsonify({"csrf_token": generate_csrf()})
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 # ───────────────────────── helpers ─────────────────────────
 
 def error(message, status=400):
     return jsonify({"ok": False, "error": message}), status
+
+
+def _json_money(value):
+    amount = Decimal(str(value or 0))
+    return int(amount) if amount == amount.to_integral_value() else str(amount)
+
+
+def _common_password(password):
+    normalized = password.strip().lower()
+    return normalized in {
+        "password", "password1", "password123", "12345678", "123456789",
+        "qwerty123", "letmein123", "admin123", "iloveyou",
+    }
 
 
 class RazorpayGatewayError(Exception):
@@ -71,13 +101,18 @@ def _razorpay_request(method, path, payload=None):
         "Authorization",
         "Basic " + base64.b64encode(f"{key_id}:{key_secret}".encode("utf-8")).decode("ascii"),
     )
-    try:
-        with urlopen(gateway_request, timeout=10) as response:
-            result = json.loads(response.read().decode("utf-8"))
-    except (HTTPError, URLError, TimeoutError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise RazorpayGatewayError(
-            f"Razorpay request failed ({type(exc).__name__})."
-        ) from exc
+    attempts = 3 if method == "GET" else 1
+    for attempt in range(attempts):
+        try:
+            with urlopen(gateway_request, timeout=current_app.config.get("RAZORPAY_TIMEOUT_SECONDS", 10)) as response:
+                result = json.loads(response.read().decode("utf-8"))
+            break
+        except (HTTPError, URLError, TimeoutError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            if attempt + 1 >= attempts:
+                raise RazorpayGatewayError(
+                    f"Razorpay request failed ({type(exc).__name__})."
+                ) from exc
+            time.sleep(0.2 * (attempt + 1))
     if not isinstance(result, dict):
         raise RazorpayGatewayError("Razorpay returned an invalid response.")
     return result
@@ -308,7 +343,11 @@ def _create_custom_cake_request(payload, customer):
         "required_date": request_date.isoformat(),
     }
     if reference_image:
-        details["reference_image"] = reference_image
+        try:
+            details["reference_image"] = store_image_data_uri(reference_image)
+        except Exception as exc:
+            current_app.logger.error("Custom cake image storage failed (%s).", type(exc).__name__)
+            return error("Could not store the reference image. Please try again.", 503)
     order = Order(
         order_number=Order.generate_order_number(),
         idempotency_key=idempotency_key,
@@ -428,14 +467,14 @@ def _delivery_order_dict(order):
         "customer_phone": order.customer_phone,
         "status": order.status,
         "channel": order.channel,
-        "total": order.total,
+        "total": _json_money(order.total),
         "delivery_address": order.delivery_address,
         "delivery_city": order.delivery_city,
         "delivery_pincode": order.delivery_pincode,
         "delivery_person_id": order.delivery_person_id,
         "delivery_person": order.delivery_person.name if order.delivery_person else None,
         "items": [
-            {"name": item.name, "qty": item.qty, "price": item.price}
+            {"name": item.display_name, "qty": item.qty, "price": item.price, "addons": item.addons, "size_name": item.size_name}
             for item in order.items
         ],
     }
@@ -484,6 +523,26 @@ def validate_image_data_uri(data_uri):
     return None
 
 
+def _store_uploaded_image(data_uri):
+    if not data_uri:
+        return None, None
+    try:
+        return store_image_data_uri(data_uri), None
+    except Exception as exc:
+        current_app.logger.error("Image storage failed (%s).", type(exc).__name__)
+        return None, error("Could not store the image. Please try again.", 503)
+
+
+def _store_uploaded_image(data_uri):
+    if not data_uri:
+        return None, None
+    try:
+        return store_image_data_uri(data_uri), None
+    except Exception as exc:
+        current_app.logger.error("Image storage failed (%s).", type(exc).__name__)
+        return None, error("Could not store the image. Please try again.", 503)
+
+
 # ───────────────────────── auth (JSON, for the static frontend) ─────────────────────────
 
 @api_bp.route("/auth/login", methods=["POST"])
@@ -497,18 +556,24 @@ def auth_login():
     user = AdminUser.query.filter_by(username=username).first()
     if user and user.locked_until and user.locked_until > datetime.utcnow():
         return error("This account is temporarily locked. Try again later.", 423)
-    totp_required = current_app.config.get("ADMIN_TOTP_SECRET")
-    if not user or not user.check_password(password) or (totp_required and not verify_totp(totp_required, otp_code)):
+    totp_secret = decrypt_totp_secret(user.totp_secret_encrypted, current_app.config["SECRET_KEY"]) if user else None
+    legacy_totp_secret = current_app.config.get("ADMIN_TOTP_SECRET")
+    if not totp_secret:
+        totp_secret = legacy_totp_secret
+    totp_required = current_app.config.get("IS_PRODUCTION", False) or bool(totp_secret)
+    if not user or not user.check_password(password) or (totp_required and not verify_totp(totp_secret, otp_code)):
         if user:
             user.failed_login_attempts = (user.failed_login_attempts or 0) + 1
             if user.failed_login_attempts >= current_app.config["ADMIN_MAX_LOGIN_FAILURES"]:
                 from datetime import timedelta
-                user.locked_until = datetime.utcnow() + timedelta(hours=24)
+                user.locked_until = datetime.utcnow() + timedelta(minutes=15)
             db.session.commit()
         return error("Invalid username or password.", 401)
 
     user.failed_login_attempts = 0
     user.locked_until = None
+    if not user.totp_secret_encrypted and legacy_totp_secret:
+        user.totp_secret_encrypted = encrypt_totp_secret(legacy_totp_secret, current_app.config["SECRET_KEY"])
     user.invalidate_sessions()
     db.session.commit()
     login_user(user)
@@ -615,8 +680,8 @@ def customer_signup():
     name = name.strip()
     if not name or len(name) > 120:
         return error("Enter a name of 1 to 120 characters.")
-    if not 8 <= len(password) <= 128:
-        return error("Passwords must be between 8 and 128 characters.")
+    if not 8 <= len(password) <= 128 or _common_password(password):
+        return error("Choose a password between 8 and 128 characters that is not commonly used.")
     customer = Customer.query.filter_by(phone=phone).with_for_update().first()
     if customer and customer.password_hash:
         return error("An account already exists for this phone number.", 409)
@@ -796,7 +861,7 @@ def customer_orders():
     result = []
     for o in orders:
         d = o.to_dict()
-        d["items"] = [{"name": it.name, "qty": it.qty, "price": it.price} for it in o.items]
+        d["items"] = [{"name": it.display_name, "qty": it.qty, "price": it.price, "addons": it.addons, "size_name": it.size_name} for it in o.items]
         result.append(d)
     response = jsonify(result)
     response.headers["X-Has-More"] = "true" if has_more else "false"
@@ -831,6 +896,9 @@ def customer_active_order():
 def get_menu():
     """Grouped-by-category menu, in the same shape the original static
     JS `menu` object used, so the front-end rendering logic barely changes."""
+    cached = get_menu_cache()
+    if cached is not None:
+        return jsonify(cached)
     categories = (
         Category.query.options(
             load_only(Category.id, Category.name, Category.sort_order),
@@ -851,25 +919,46 @@ def get_menu():
                 MenuItem.image_data,
                 MenuItem.category_id,
             )
-            .joinedload(MenuItem.category)
-            .load_only(Category.id, Category.name)
+            .selectinload(MenuItem.sizes),
+            selectinload(Category.items.and_(MenuItem.is_available.is_(True)))
+            .selectinload(MenuItem.category)
+            .load_only(Category.id, Category.name),
+            selectinload(Category.items.and_(MenuItem.is_available.is_(True)))
+            .selectinload(MenuItem.addon_mappings).joinedload(MenuItemAddon.addon),
+            selectinload(Category.addon_mappings).joinedload(CategoryAddon.addon),
         )
         .order_by(Category.sort_order, Category.name)
         .all()
     )
-    data = {
-        category.name: [
-            item.to_dict()
-            for item in sorted(category.items, key=lambda menu_item: menu_item.id)
-        ]
-        for category in categories
-    }
+    data = {}
+    for category in categories:
+        category_addons = category.addon_mappings
+        category_map = {row.addon_id: row for row in category_addons if row.addon.is_available}
+        rendered = []
+        for item in sorted(category.items, key=lambda menu_item: menu_item.id):
+            item_maps = item.addon_mappings
+            choices = dict(category_map)
+            choices.update({row.addon_id: row for row in item_maps if row.addon.is_available})
+            payload = item.to_dict()
+            payload["sizes"] = [{"id": size.id, "name": size.name, "price": str(size.price),
+                                 "is_default": size.is_default, "display_order": size.display_order}
+                                for size in sorted(item.sizes, key=lambda row: (row.display_order, row.id))
+                                if size.is_available]
+            payload["addons"] = [{"id": row.addon.id, "name": row.addon.name,
+                                  "price": str(row.price if row.price is not None else row.addon.price),
+                                  "size_prices": {str(m.size_id): str(m.price) for m in item_maps
+                                                  if m.addon_id == row.addon_id and m.size_id and m.price is not None}}
+                                 for row in sorted(choices.values(), key=lambda value: (value.addon.display_order, value.addon.name))]
+            rendered.append(payload)
+        data[category.name] = rendered
+    set_menu_cache(data)
     return jsonify(data)
 
 
 # ───────────────────────── public: coupon ─────────────────────────
 
 @api_bp.route("/coupon/apply", methods=["POST"])
+@limiter.limit("10 per minute")
 def apply_coupon():
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
@@ -894,7 +983,7 @@ def apply_coupon():
 # ───────────────────────── public: checkout ─────────────────────────
 
 @api_bp.route("/checkout", methods=["POST"])
-@limiter.limit("10 per minute")
+@limiter.limit("5 per minute")
 def checkout():
     if request.content_length and request.content_length > 3 * 1024 * 1024:
         return error("Cake photos must be 2 MB or smaller.", 413)
@@ -956,11 +1045,11 @@ def checkout():
         return jsonify({
             "ok": True,
             "order_number": existing_order.order_number,
-            "subtotal": existing_order.subtotal,
-            "delivery_fee": existing_order.delivery_fee,
-            "tax": existing_order.tax,
-            "discount": existing_order.discount,
-            "total": existing_order.total,
+            "subtotal": _json_money(existing_order.subtotal),
+            "delivery_fee": _json_money(existing_order.delivery_fee),
+            "tax": _json_money(existing_order.tax),
+            "discount": _json_money(existing_order.discount),
+            "total": _json_money(existing_order.total),
         })
 
     active_order = _lock_customer_and_get_active_order(customer)
@@ -971,11 +1060,11 @@ def checkout():
         return jsonify({
             "ok": True,
             "order_number": existing_order.order_number,
-            "subtotal": existing_order.subtotal,
-            "delivery_fee": existing_order.delivery_fee,
-            "tax": existing_order.tax,
-            "discount": existing_order.discount,
-            "total": existing_order.total,
+            "subtotal": _json_money(existing_order.subtotal),
+            "delivery_fee": _json_money(existing_order.delivery_fee),
+            "tax": _json_money(existing_order.tax),
+            "discount": _json_money(existing_order.discount),
+            "total": _json_money(existing_order.total),
         })
     if active_order:
         return _active_order_conflict(active_order)
@@ -987,34 +1076,98 @@ def checkout():
     requested_items = []
     item_ids = set()
     for row in cart_items:
-        if not isinstance(row, dict) or set(row) != {"item_id", "qty"}:
-            return error("Each cart item must contain only an item ID and quantity.")
+        if not isinstance(row, dict) or not {"item_id"} <= set(row) or not (set(row) <= {"item_id", "size_id", "addon_ids", "quantity", "qty"}):
+            return error("Each cart item must contain an item ID, size, add-ons, and quantity.")
         item_id = row["item_id"]
-        quantity = row["qty"]
+        quantity = row.get("quantity", row.get("qty"))
+        size_id = row.get("size_id")
+        addon_ids = row.get("addon_ids", [])
         if type(item_id) is not int or item_id < 1:
             return error("Invalid menu item.")
         if type(quantity) is not int or not 1 <= quantity <= 20:
             return error("Item quantities must be whole numbers between 1 and 20.")
-        if item_id in item_ids:
-            return error("Each menu item may appear only once in the cart.")
+        if size_id is not None and (type(size_id) is not int or size_id < 1):
+            return error("Invalid menu size.")
+        if not isinstance(addon_ids, list) or len(addon_ids) > 10 or any(type(value) is not int or value < 1 for value in addon_ids) or len(addon_ids) != len(set(addon_ids)):
+            return error("Invalid add-on selection.")
+        if item_id in item_ids and size_id is None and not addon_ids:
+            return error("Duplicate cart lines must have distinct sizes or add-ons.")
         item_ids.add(item_id)
-        requested_items.append((item_id, quantity))
+        requested_items.append({"item_id": item_id, "quantity": quantity, "size_id": size_id, "addon_ids": addon_ids})
 
     menu_items = {
         item.id: item
-        for item in MenuItem.query.filter(MenuItem.id.in_(item_ids)).all()
+        for item in MenuItem.query.options(
+            selectinload(MenuItem.sizes),
+            selectinload(MenuItem.addon_mappings).joinedload(MenuItemAddon.addon),
+            joinedload(MenuItem.category)
+            .selectinload(Category.addon_mappings)
+            .joinedload(CategoryAddon.addon),
+        ).filter(MenuItem.id.in_(item_ids)).all()
     }
-    if len(menu_items) != len(requested_items):
+    if len(menu_items) != len(item_ids):
         return error("One or more menu items are no longer available.")
-    for item_id, _quantity in requested_items:
-        item = menu_items[item_id]
+    subtotal = Decimal("0.00")
+    for line in requested_items:
+        item = menu_items[line["item_id"]]
         if not item.is_available or not item.in_stock:
             return error(f"{item.name} is currently unavailable.")
-        if item.stock_quantity is not None and item.stock_quantity < _quantity:
+        if item.stock_quantity is not None and item.stock_quantity < sum(r["quantity"] for r in requested_items if r["item_id"] == item.id):
             return error(f"Not enough stock remains for {item.name}.", 409)
-
-    subtotal = sum(menu_items[item_id].price * quantity for item_id, quantity in requested_items)
-    delivery_fee = 0 if subtotal >= current_app.config["FREE_DELIVERY_THRESHOLD"] else current_app.config["DELIVERY_FEE"]
+        sizes = {size.id: size for size in item.sizes if size.is_available}
+        if item.sizes:
+            size = sizes.get(line["size_id"])
+            if not size:
+                return error(f"Choose an available size for {item.name}.")
+            unit_price = Decimal(size.price)
+            size_name = size.name
+        else:
+            if line["size_id"] is not None:
+                return error(f"{item.name} does not have that size.")
+            size = None
+            unit_price = Decimal(item.price)
+            size_name = None
+        direct_maps = item.addon_mappings
+        category_maps = item.category.addon_mappings
+        allowed = {}
+        for mapping in category_maps:
+            if mapping.addon.is_available:
+                allowed[mapping.addon_id] = (mapping.price, None)
+        for mapping in direct_maps:
+            if mapping.addon.is_available:
+                allowed.setdefault(mapping.addon_id, (mapping.price, {}))
+                base_price, per_size = allowed[mapping.addon_id]
+                if per_size is None:
+                    per_size = {}
+                if mapping.size_id is None:
+                    base_price = mapping.price
+                elif mapping.price is not None:
+                    per_size[mapping.size_id] = mapping.price
+                allowed[mapping.addon_id] = (base_price, per_size)
+        if any(addon_id not in allowed for addon_id in line["addon_ids"]):
+            return error(f"An add-on is not available for {item.name}.")
+        line["item"] = item
+        line["size"] = size
+        line["size_name"] = size_name
+        line["unit_price"] = unit_price
+        line["addon_snapshot"] = []
+        for addon_id in line["addon_ids"]:
+            mapping_price, per_size = allowed[addon_id]
+            if size and per_size and size.id in per_size:
+                addon_price = Decimal(per_size[size.id])
+            elif mapping_price is not None:
+                addon_price = Decimal(mapping_price)
+            else:
+                addon = next(mapping.addon for mapping in direct_maps + category_maps
+                             if mapping.addon_id == addon_id)
+                addon_price = Decimal(addon.price)
+            addon = next(mapping.addon for mapping in direct_maps + category_maps
+                         if mapping.addon_id == addon_id)
+            line["addon_snapshot"].append({"name": addon.name, "unit_price": str(addon_price)})
+            unit_price += addon_price
+        line["line_total"] = unit_price * line["quantity"]
+        subtotal += line["line_total"]
+    delivery_fee = Decimal("0.00") if subtotal >= Decimal(str(current_app.config["FREE_DELIVERY_THRESHOLD"])) else Decimal(str(current_app.config["DELIVERY_FEE"]))
     tax = int(
         (Decimal(subtotal) * Decimal(str(current_app.config["TAX_RATE"])))
         .quantize(Decimal("1"), rounding=ROUND_HALF_UP)
@@ -1025,10 +1178,19 @@ def checkout():
         if coupon_code:
             coupon = Coupon.query.filter_by(code=coupon_code).first()
             if coupon and coupon.is_valid():
-                discount = coupon.compute_discount(subtotal)
-                coupon.uses = (coupon.uses or 0) + 1
+                conditions = [Coupon.id == coupon.id, Coupon.active.is_(True)]
+                if coupon.expires_at:
+                    conditions.append(Coupon.expires_at >= datetime.utcnow())
+                if coupon.max_uses is not None:
+                    conditions.append(Coupon.uses < coupon.max_uses)
+                claimed = db.session.execute(
+                    update(Coupon).where(*conditions).values(uses=Coupon.uses + 1)
+                ).rowcount
+                if claimed == 1:
+                    discount = coupon.compute_discount(subtotal)
 
-        for item_id, quantity in requested_items:
+        for item_id in sorted(item_ids):
+            quantity = sum(line["quantity"] for line in requested_items if line["item_id"] == item_id)
             item = menu_items[item_id]
             if item.stock_quantity is None:
                 continue
@@ -1056,7 +1218,7 @@ def checkout():
             customer_phone=customer.phone,
             customer_id=customer.id,
             channel=channel,
-            status="pending",
+            status="accepted" if current_app.config.get("AUTO_ACCEPT_ORDERS") else "pending",
             payment_status="pending" if channel == "online" else "not_required",
             delivery_address=address.address_line,
             delivery_city=address.city,
@@ -1071,16 +1233,19 @@ def checkout():
         db.session.add(order)
         db.session.flush()
 
-        for item_id, quantity in requested_items:
-            item = menu_items[item_id]
+        for line in requested_items:
+            item = line["item"]
             db.session.add(
                 OrderItem(
                     order_id=order.id,
                     menu_item_id=item.id,
                     name=item.name,
-                    price=item.price,
+                    price=line["unit_price"],
+                    size_name=line["size_name"],
+                    size_price=line["size"].price if line["size"] else None,
+                    addons=line["addon_snapshot"],
                     emoji=item.emoji,
-                    qty=quantity,
+                    qty=line["quantity"],
                 )
             )
         db.session.commit()
@@ -1092,28 +1257,139 @@ def checkout():
             return jsonify({
                 "ok": True,
                 "order_number": existing_order.order_number,
-                "subtotal": existing_order.subtotal,
-                "delivery_fee": existing_order.delivery_fee,
-                "tax": existing_order.tax,
-                "discount": existing_order.discount,
-                "total": existing_order.total,
+                "subtotal": _json_money(existing_order.subtotal),
+                "delivery_fee": _json_money(existing_order.delivery_fee),
+                "tax": _json_money(existing_order.tax),
+                "discount": _json_money(existing_order.discount),
+                "total": _json_money(existing_order.total),
             })
+        if isinstance(exc, IntegrityError):
+            try:
+                active_order = _lock_customer_and_get_active_order(customer)
+                db.session.rollback()
+                if active_order:
+                    return _active_order_conflict(active_order)
+            except Exception:
+                db.session.rollback()
         return error("Could not place your order. Please try again.", 500)
+
+    if current_app.config.get("AUTO_ACCEPT_ORDERS") and channel == "online":
+        try:
+            gateway_order = _razorpay_request("POST", "/orders", {
+                "amount": int(Decimal(order.total) * 100), "currency": "INR",
+                "receipt": order.order_number,
+            })
+            order.razorpay_order_id = gateway_order.get("id")
+            db.session.commit()
+        except RazorpayGatewayError as exc:
+            db.session.rollback()
+            current_app.logger.warning("Auto-accept payment order creation failed (%s).", type(exc).__name__)
+            order = db.session.get(Order, order.id)
+            if order:
+                order.status = "pending"
+                db.session.commit()
 
     return jsonify(
         {
             "ok": True,
             "order_number": order.order_number,
-            "subtotal": order.subtotal,
-            "delivery_fee": order.delivery_fee,
-            "tax": order.tax,
-            "discount": order.discount,
-            "total": order.total,
+            "subtotal": _json_money(order.subtotal),
+            "delivery_fee": _json_money(order.delivery_fee),
+            "tax": _json_money(order.tax),
+            "discount": _json_money(order.discount),
+            "total": _json_money(order.total),
         }
     )
 
 
 # ───────────────────────── public: order tracking ─────────────────────────
+@api_bp.route("/payments/razorpay/webhook", methods=["POST"])
+@csrf.exempt
+@limiter.limit("120 per minute")
+def razorpay_webhook():
+    secret = current_app.config.get("RAZORPAY_WEBHOOK_SECRET")
+    if not secret:
+        return error("Webhook is not configured.", 503)
+    raw_body = request.get_data(cache=True)
+    supplied = request.headers.get("X-Razorpay-Signature", "")
+    expected = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, supplied):
+        return error("Invalid webhook signature.", 400)
+    event_id = request.headers.get("X-Razorpay-Event-Id", "")
+    try:
+        event_payload = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return error("Invalid webhook payload.", 400)
+    event_type = event_payload.get("event")
+    if not event_id or event_type not in {"payment.captured", "payment.failed", "order.paid"}:
+        return error("Unsupported webhook event.", 400)
+    try:
+        db.session.add(PaymentWebhookEvent(event_id=event_id[:120], event_type=event_type))
+        data = event_payload.get("payload", {})
+        payment = (data.get("payment") or {}).get("entity") or {}
+        remote_order_id = payment.get("order_id")
+        if event_type == "order.paid":
+            remote_order_id = ((data.get("order") or {}).get("entity") or {}).get("id")
+        order = Order.query.filter_by(razorpay_order_id=remote_order_id).first() if remote_order_id else None
+        if order:
+            if event_type in {"payment.captured", "order.paid"}:
+                amount_matches = payment.get("amount") == int(Decimal(order.total) * 100)
+                if event_type == "order.paid" or (amount_matches and payment.get("currency") == "INR"):
+                    order.payment_status = "paid"
+                    order.razorpay_payment_id = payment.get("id") or order.razorpay_payment_id
+                    if order.status == "pending":
+                        order.status = "preparing"
+            elif event_type == "payment.failed" and order.payment_status != "paid":
+                order.payment_status = "failed"
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({"ok": True, "duplicate": True})
+    except Exception as exc:
+        db.session.rollback()
+        current_app.logger.error("Razorpay webhook processing failed (%s).", type(exc).__name__)
+        return error("Webhook processing failed.", 500)
+    return jsonify({"ok": True})
+
+
+@api_bp.route("/cron/reconcile-payments", methods=["GET"])
+@limiter.limit("6 per minute")
+def reconcile_payments_http():
+    configured = current_app.config.get("CRON_SECRET", "")
+    supplied = request.headers.get("Authorization", "")
+    if not configured:
+        return error("Payment reconciliation is not configured.", 503)
+    if not hmac.compare_digest(supplied, f"Bearer {configured}"):
+        return error("Unauthorized.", 401)
+    cutoff = datetime.utcnow() - timedelta(minutes=5)
+    pending_ids = [row.id for row in Order.query.filter(
+        Order.channel == "online", Order.payment_status == "pending",
+        Order.razorpay_order_id.isnot(None), Order.created_at <= cutoff,
+    ).order_by(Order.created_at.asc()).limit(100).all()]
+    db.session.rollback()
+    reconciled = 0
+    for order_id in pending_ids:
+        order = db.session.get(Order, order_id)
+        if not order or not order.razorpay_order_id:
+            db.session.rollback(); continue
+        remote_id = order.razorpay_order_id
+        db.session.rollback()
+        try:
+            remote = _razorpay_request("GET", f"/orders/{remote_id}")
+        except RazorpayGatewayError:
+            continue
+        order = db.session.get(Order, order_id)
+        if order and remote.get("status") == "paid":
+            order.payment_status = "paid"
+            if order.status == "pending":
+                order.status = "preparing"
+            reconciled += 1
+            db.session.commit()
+        else:
+            db.session.rollback()
+    return jsonify({"ok": True, "checked": len(pending_ids), "reconciled": reconciled})
+
+
 @api_bp.route("/orders/track/<order_number>")
 @limiter.limit("30 per minute")
 def track_order(order_number):
@@ -1138,11 +1414,11 @@ def track_order(order_number):
         "custom_cake_details": cake_details,
         "quote_confirmed": order.quote_confirmed,
         "rejection_message": "Your order is rejected." if order.status == "rejected" else None,
-        "subtotal": order.subtotal,
-        "delivery_fee": order.delivery_fee,
-        "tax": order.tax,
-        "discount": order.discount,
-        "total": order.total,
+        "subtotal": _json_money(order.subtotal),
+        "delivery_fee": _json_money(order.delivery_fee),
+        "tax": _json_money(order.tax),
+        "discount": _json_money(order.discount),
+        "total": _json_money(order.total),
         "created_at": order.created_at.strftime("%d %b %Y, %I:%M %p"),
         "delivered_at": (
             order.delivered_at.strftime("%d %b %Y, %I:%M %p")
@@ -1150,7 +1426,7 @@ def track_order(order_number):
         ),
         "has_delivery_person": bool(order.delivery_person_id),
         "items": [
-            {"name": item.name, "qty": item.qty, "price": item.price}
+            {"name": item.display_name, "qty": item.qty, "price": item.price, "addons": item.addons, "size_name": item.size_name}
             for item in order.items
         ],
     })
@@ -1360,7 +1636,7 @@ def _dashboard_workbook(orders, menu_count, downloaded_at, last_download):
             item_sheet.append([
                 _safe_excel_text(order.order_number),
                 _safe_excel_text(order.customer_name),
-                _safe_excel_text(item.name),
+                _safe_excel_text(item.display_name),
                 item.qty,
                 item.price,
                 item.qty * item.price,
@@ -1590,7 +1866,7 @@ def admin_list_orders():
                 d["custom_cake_details"]["reference_image"] = cake_details["reference_image"]
         d["customer_name"] = o.customer_name
         d["items"] = [
-            {"name": it.name, "qty": it.qty, "price": it.price} for it in o.items
+            {"name": it.display_name, "qty": it.qty, "price": it.price, "addons": it.addons, "size_name": it.size_name} for it in o.items
         ]
         result.append(d)
     response = jsonify(result)
@@ -1673,6 +1949,77 @@ def admin_update_order_status(order_id):
 
 # ── Menu editor ──
 
+def _save_menu_item_options(item, sizes_data=None, addons_data=None):
+    if sizes_data is not None:
+        if not isinstance(sizes_data, list) or len(sizes_data) > 20:
+            return error("Sizes must be a list containing at most 20 entries.")
+        if sum(bool(row.get("is_default")) for row in sizes_data if isinstance(row, dict)) > 1:
+            return error("Choose at most one default size.")
+        normalized = []
+        for index, row in enumerate(sizes_data):
+            if not isinstance(row, dict) or not isinstance(row.get("name"), str) or not row["name"].strip():
+                return error("Each size needs a name and price.")
+            try:
+                price = Decimal(str(row.get("price")))
+            except (InvalidOperation, ValueError):
+                return error("Size prices must be valid amounts.")
+            if not price.is_finite() or price < 0:
+                return error("Size prices must be non-negative.")
+            normalized.append((row["name"].strip()[:60], price, index, bool(row.get("is_available", True)), bool(row.get("is_default"))))
+        if len({row[0].casefold() for row in normalized}) != len(normalized):
+            return error("Size names must be unique for an item.")
+        old_ids = [size.id for size in item.sizes]
+        if old_ids:
+            MenuItemAddon.query.filter(MenuItemAddon.size_id.in_(old_ids)).delete(synchronize_session=False)
+        MenuItemSize.query.filter_by(menu_item_id=item.id).delete(synchronize_session=False)
+        db.session.flush()
+        for index, (name, price, order, available, default) in enumerate(normalized):
+            db.session.add(MenuItemSize(menu_item_id=item.id, name=name, price=price,
+                                        display_order=order, is_available=available,
+                                        is_default=default or (index == 0 and not any(row[4] for row in normalized))))
+        db.session.flush()
+        db.session.expire(item, ["sizes"])
+    if addons_data is not None:
+        if not isinstance(addons_data, list) or len(addons_data) > 20:
+            return error("Add-ons must be a list containing at most 20 entries.")
+        db.session.flush()
+        MenuItemAddon.query.filter_by(menu_item_id=item.id).delete(synchronize_session=False)
+        db.session.flush()
+        sizes = {size.name: size for size in item.sizes if size.is_available}
+        for row in addons_data:
+            if not isinstance(row, dict) or not isinstance(row.get("name"), str) or not row["name"].strip():
+                return error("Each add-on needs a name and price.")
+            try:
+                price = Decimal(str(row.get("price")))
+            except (InvalidOperation, ValueError):
+                return error("Add-on prices must be valid amounts.")
+            if not price.is_finite() or price < 0:
+                return error("Add-on prices must be non-negative.")
+            name = row["name"].strip()[:80]
+            addon = Addon.query.filter_by(name=name).first()
+            if addon is None:
+                addon = Addon(name=name, price=price, is_available=True)
+                db.session.add(addon); db.session.flush()
+            overrides = row.get("size_prices") or {}
+            if not isinstance(overrides, dict):
+                return error("Per-size add-on prices must be an object keyed by size name.")
+            if overrides:
+                if any(label not in sizes for label in overrides):
+                    return error(f"Add-on {name} refers to a size that is not available.")
+                for label, value in overrides.items():
+                    try:
+                        override_price = Decimal(str(value))
+                    except (InvalidOperation, ValueError):
+                        return error("Per-size add-on prices must be valid amounts.")
+                    if not override_price.is_finite() or override_price < 0:
+                        return error("Per-size add-on prices must be non-negative.")
+                    db.session.add(MenuItemAddon(menu_item_id=item.id, addon_id=addon.id,
+                                                 size_id=sizes[label].id, price=override_price))
+            else:
+                db.session.add(MenuItemAddon(menu_item_id=item.id, addon_id=addon.id, price=price))
+    return None
+
+
 @api_bp.route("/admin/menu", methods=["GET", "POST"])
 @login_required
 @menu_access_required
@@ -1700,6 +2047,8 @@ def admin_menu_collection():
                     MenuItem.category_id,
                 ),
                 joinedload(MenuItem.category).load_only(Category.id, Category.name),
+                selectinload(MenuItem.sizes),
+                selectinload(MenuItem.addon_mappings).joinedload(MenuItemAddon.addon),
             )
             .order_by(MenuItem.category_id, MenuItem.id)
             .offset((page - 1) * page_size)
@@ -1708,10 +2057,28 @@ def admin_menu_collection():
         )
         has_more = len(items) > page_size
         items = items[:page_size]
-        response = jsonify([
-            {**i.to_dict(), "category_id": i.category_id, "stock_quantity": i.stock_quantity}
-            for i in items
-        ])
+        rendered = []
+        for item in items:
+            addons = {}
+            for mapping in item.addon_mappings:
+                entry = addons.setdefault(mapping.addon_id, {
+                    "name": mapping.addon.name,
+                    "price": str(mapping.price if mapping.price is not None else mapping.addon.price),
+                    "size_prices": {},
+                })
+                if mapping.size_id and mapping.price is not None:
+                    size = next((size for size in item.sizes if size.id == mapping.size_id), None)
+                    if size:
+                        entry["size_prices"][size.name] = str(mapping.price)
+            rendered.append({
+                **item.to_dict(), "category_id": item.category_id,
+                "stock_quantity": item.stock_quantity,
+                "sizes": [{"name": size.name, "price": str(size.price),
+                           "is_default": size.is_default, "is_available": size.is_available}
+                          for size in sorted(item.sizes, key=lambda value: value.display_order)],
+                "addons": list(addons.values()),
+            })
+        response = jsonify(rendered)
         response.headers["X-Has-More"] = "true" if has_more else "false"
         return response
 
@@ -1729,6 +2096,9 @@ def admin_menu_collection():
     img_error = validate_image_data_uri(payload.get("image"))
     if img_error:
         return error(img_error)
+    image_url, image_error = _store_uploaded_image(payload.get("image"))
+    if image_error:
+        return image_error
 
     category = Category.query.filter_by(name=category_name).first()
     if not category:
@@ -1747,9 +2117,13 @@ def admin_menu_collection():
         in_stock=bool(payload.get("in_stock", True)) and stock_quantity > 0,
         stock_quantity=stock_quantity,
         is_special=bool(payload.get("is_special", False)),
-        image_data=(payload.get("image") or None),
+        image_data=image_url,
     )
     db.session.add(item)
+    db.session.flush()
+    options_error = _save_menu_item_options(item, payload.get("sizes"), payload.get("addons"))
+    if options_error:
+        return options_error
     db.session.commit()
     return jsonify({
         "ok": True,
@@ -1765,94 +2139,181 @@ def admin_menu_collection():
 @login_required
 @menu_access_required
 def admin_menu_import():
-    """Add the size and add-on choices for the dishes already on the live
-    menu, so the customise sheet can add them to the cart. Checkout prices
-    every cart line from its MenuItem row, so each priced choice needs its
-    own row: for every pizza size row it adds a "+ Extra Cheese" row (+30),
-    for every burger/sandwich row a "+ Extra Cheese" row (+20), and for
-    every fried-rice/noodle row a "+ Schezwan" row (+30), each in the same
-    category as the dish it belongs to. Rows are matched by the dish names
-    already in the menu, so the live menu's own size labels (Regular/Large)
-    and categories (Veg Pizza, Non-Veg Pizza, ...) are kept. Nothing is
-    deleted, and dishes that are not on the menu are left alone and listed
-    in the response instead of being created."""
-    import re as _re
-
-    def _base(name):
-        name = _re.sub(r" \+ (Extra Cheese|Schezwan)$", "", name)
-        name = _re.sub(r" \((Small|Large|Medium|Regular)\)$", "", name)
-        return name.strip()
-
-    def _addon_for(category_name):
-        c = (category_name or "").lower()
-        if "pizza" in c:
-            return ("Extra Cheese", 30, " + Extra Cheese")
-        if "burger" in c or "sandwich" in c:
-            return ("Extra Cheese", 20, " + Extra Cheese")
-        if "fried rice" in c or "noodle" in c:
-            return ("Schezwan", 30, " + Schezwan")
-        return None
-
-    def _norm(name):
-        return _re.sub(r"[^a-z0-9]", "", (name or "").lower())
-
-    rows = MenuItem.query.options(joinedload(MenuItem.category)).all()
-    by_name = {}
-    for row in rows:
-        by_name.setdefault((row.category_id, row.name), row)
-    created = 0
-    updated = 0
-    for row in list(rows):
-        # Variant rows themselves never get a variant of their own.
-        if row.name.endswith(" + Extra Cheese") or row.name.endswith(" + Schezwan"):
-            continue
-        addon = _addon_for(row.category.name if row.category else "")
-        if not addon:
-            continue
-        _label, extra, suffix = addon
-        variant_name = row.name + suffix
-        variant = by_name.get((row.category_id, variant_name))
-        want_price = row.price + extra
-        if variant is None:
-            variant = MenuItem(
-                name=variant_name,
-                description=row.description or "",
-                price=want_price,
-                emoji=row.emoji or "🍽️",
-                tag=row.tag or "",
-                category_id=row.category_id,
-                is_available=True,
-                in_stock=True,
-                stock_quantity=None,
-            )
-            db.session.add(variant)
-            by_name[(row.category_id, variant_name)] = variant
-            created += 1
-        elif variant.price != want_price or not variant.is_available:
-            variant.price = want_price
-            variant.is_available = True
-            updated += 1
+    """Upsert the canonical menu, sizes, and add-on mappings from the CSV build."""
+    created = updated = 0
+    for category_order, (category_name, menu_rows) in enumerate(MENU_DATA.items()):
+        category = Category.query.filter_by(name=category_name).first()
+        if category is None:
+            category = Category(name=category_name, sort_order=category_order)
+            db.session.add(category)
+            db.session.flush()
+        for entry in menu_rows:
+            item = MenuItem.query.filter_by(category_id=category.id, name=entry["name"]).first()
+            if item is None:
+                item = MenuItem(category_id=category.id, name=entry["name"], price=Decimal(str(entry["price"])),
+                                description=entry.get("description", ""), emoji=entry.get("emoji", "???"),
+                                tag=entry.get("tag", ""), is_available=True, in_stock=True)
+                db.session.add(item)
+                db.session.flush()
+                created += 1
+            else:
+                item.price = Decimal(str(entry["price"]))
+                item.description = entry.get("description", "")
+                item.emoji = entry.get("emoji", item.emoji)
+                updated += 1
+            existing_sizes = [size.id for size in item.sizes]
+            if existing_sizes:
+                MenuItemAddon.query.filter(MenuItemAddon.size_id.in_(existing_sizes)).delete(synchronize_session=False)
+            MenuItemSize.query.filter_by(menu_item_id=item.id).delete(synchronize_session=False)
+            MenuItemAddon.query.filter_by(menu_item_id=item.id).delete(synchronize_session=False)
+            sizes = []
+            for size_data in entry.get("sizes", []):
+                size = MenuItemSize(menu_item_id=item.id, name=size_data["name"],
+                                    price=Decimal(str(size_data["price"])),
+                                    is_default=bool(size_data.get("is_default")),
+                                    display_order=int(size_data.get("display_order", len(sizes))))
+                db.session.add(size); sizes.append(size)
+            db.session.flush()
+            for addon_data in entry.get("addons", []):
+                addon = Addon.query.filter_by(name=addon_data["name"]).first()
+                if addon is None:
+                    addon = Addon(name=addon_data["name"], price=Decimal(str(addon_data["price"])))
+                    db.session.add(addon); db.session.flush()
+                if sizes:
+                    for size in sizes:
+                        db.session.add(MenuItemAddon(menu_item_id=item.id, addon_id=addon.id,
+                                                     size_id=size.id, price=Decimal(str(addon_data["price"]))))
+                else:
+                    db.session.add(MenuItemAddon(menu_item_id=item.id, addon_id=addon.id,
+                                                 price=Decimal(str(addon_data["price"]))))
     db.session.commit()
+    return jsonify({"ok": True, "created": created, "updated": updated, "total": created + updated})
 
-    # Dishes in the CSV that are not on the live menu at all are reported,
-    # not created, so the import can never duplicate a dish the live menu
-    # already has under a different spelling.
-    live_bases = {_norm(_base(r.name)) for r in rows}
-    # Base dish names only (not every size/add-on row), so one renamed
-    # dish is reported once.
-    not_on_menu = sorted({
-        _base(item["name"])
-        for items in MENU_DATA.values()
-        for item in items
-        if _norm(_base(item["name"])) not in live_bases
-    })
-    return jsonify({
-        "ok": True,
-        "created": created,
-        "updated": updated,
-        "total": created + updated,
-        "not_on_menu": not_on_menu,
-    })
+
+@api_bp.route("/admin/menu/<int:item_id>/sizes", methods=["GET", "PUT"])
+@login_required
+@menu_access_required
+def admin_menu_sizes(item_id):
+    item = MenuItem.query.get_or_404(item_id)
+    if request.method == "GET":
+        return jsonify([{"id": size.id, "name": size.name, "price": str(size.price),
+                         "is_default": size.is_default, "display_order": size.display_order,
+                         "is_available": size.is_available}
+                        for size in sorted(item.sizes, key=lambda value: value.display_order)])
+    payload = request.get_json(silent=True) or {}
+    sizes = payload.get("sizes")
+    if not isinstance(sizes, list) or len(sizes) > 20:
+        return error("Provide up to 20 sizes.")
+    parsed = []
+    for index, entry in enumerate(sizes):
+        if not isinstance(entry, dict) or not isinstance(entry.get("name"), str) or not entry["name"].strip():
+            return error("Each size needs a name and price.")
+        try:
+            price = Decimal(str(entry.get("price")))
+        except (InvalidOperation, ValueError):
+            return error("Size prices must be valid amounts.")
+        if not price.is_finite() or price < 0 or price > Decimal("99999999.99"):
+            return error("Size prices must be non-negative amounts.")
+        parsed.append((entry["name"].strip()[:60], price, index, bool(entry.get("is_available", True))))
+    if parsed and sum(1 for entry in payload.get("sizes", []) if entry.get("is_default")) > 1:
+        return error("Choose only one default size.")
+    existing_size_ids = [size.id for size in item.sizes]
+    if existing_size_ids:
+        MenuItemAddon.query.filter(MenuItemAddon.size_id.in_(existing_size_ids)).delete(synchronize_session=False)
+    db.session.query(MenuItemSize).filter_by(menu_item_id=item.id).delete(synchronize_session=False)
+    for index, (name, price, order, available) in enumerate(parsed):
+        db.session.add(MenuItemSize(menu_item_id=item.id, name=name, price=price,
+                                    display_order=order, is_available=available,
+                                    is_default=bool(sizes[index].get("is_default")) if any(s.get("is_default") for s in sizes) else index == 0))
+    db.session.commit()
+    return jsonify({"ok": True})
+
+
+@api_bp.route("/admin/addons", methods=["GET", "POST"])
+@login_required
+@menu_access_required
+def admin_addons_collection():
+    if request.method == "GET":
+        result = []
+        for addon in Addon.query.order_by(Addon.display_order, Addon.name).all():
+            result.append({
+                "id": addon.id, "name": addon.name, "price": str(addon.price),
+                "is_available": addon.is_available, "display_order": addon.display_order,
+                "item_ids": sorted({row.menu_item_id for row in MenuItemAddon.query.filter_by(addon_id=addon.id).all()}),
+                "category_ids": [row.category_id for row in CategoryAddon.query.filter_by(addon_id=addon.id).all()],
+            })
+        return jsonify(result)
+    payload = request.get_json(silent=True) or {}
+    name = payload.get("name")
+    try:
+        price = Decimal(str(payload.get("price")))
+    except (InvalidOperation, ValueError):
+        return error("Add-on price must be a valid amount.")
+    if not isinstance(name, str) or not name.strip() or len(name.strip()) > 80 or not price.is_finite() or price < 0 or price > Decimal("99999999.99"):
+        return error("Enter an add-on name and non-negative price.")
+    if Addon.query.filter(func.lower(Addon.name) == name.strip().lower()).first():
+        return error("An add-on with that name already exists.")
+    addon = Addon(name=name.strip(), price=price, is_available=bool(payload.get("is_available", True)))
+    db.session.add(addon)
+    db.session.flush()
+    item_ids = payload.get("item_ids", [])
+    category_ids = payload.get("category_ids", [])
+    if not isinstance(item_ids, list) or not isinstance(category_ids, list):
+        db.session.rollback()
+        return error("Item and category mappings must be lists.")
+    for item_id in set(item_ids):
+        item = db.session.get(MenuItem, item_id) if type(item_id) is int else None
+        if item:
+            db.session.add(MenuItemAddon(menu_item_id=item.id, addon_id=addon.id, price=price))
+    for category_id in set(category_ids):
+        category = db.session.get(Category, category_id) if type(category_id) is int else None
+        if category:
+            db.session.add(CategoryAddon(category_id=category.id, addon_id=addon.id, price=price))
+    db.session.commit()
+    return jsonify({"ok": True, "id": addon.id}), 201
+
+
+@api_bp.route("/admin/addons/<int:addon_id>", methods=["PUT", "DELETE"])
+@login_required
+@menu_access_required
+def admin_addon(addon_id):
+    addon = Addon.query.get_or_404(addon_id)
+    if request.method == "DELETE":
+        MenuItemAddon.query.filter_by(addon_id=addon.id).delete(synchronize_session=False)
+        CategoryAddon.query.filter_by(addon_id=addon.id).delete(synchronize_session=False)
+        addon.is_available = False
+        db.session.commit()
+        return jsonify({"ok": True})
+    payload = request.get_json(silent=True) or {}
+    if "name" in payload:
+        if not isinstance(payload["name"], str) or not payload["name"].strip() or len(payload["name"].strip()) > 80:
+            return error("Enter a valid add-on name.")
+        duplicate = Addon.query.filter(func.lower(Addon.name) == payload["name"].strip().lower(), Addon.id != addon.id).first()
+        if duplicate:
+            return error("An add-on with that name already exists.")
+        addon.name = payload["name"].strip()
+    if "price" in payload:
+        try:
+            addon.price = Decimal(str(payload["price"]))
+        except (InvalidOperation, ValueError):
+            return error("Add-on price must be a valid amount.")
+        if not addon.price.is_finite() or addon.price < 0 or addon.price > Decimal("99999999.99"):
+            return error("Add-on price must be non-negative.")
+    if "is_available" in payload:
+        addon.is_available = bool(payload["is_available"])
+    if "item_ids" in payload or "category_ids" in payload:
+        MenuItemAddon.query.filter_by(addon_id=addon.id).delete(synchronize_session=False)
+        CategoryAddon.query.filter_by(addon_id=addon.id).delete(synchronize_session=False)
+        for item_id in payload.get("item_ids", []):
+            item = db.session.get(MenuItem, item_id) if type(item_id) is int else None
+            if item:
+                db.session.add(MenuItemAddon(menu_item_id=item.id, addon_id=addon.id, price=addon.price))
+        for category_id in payload.get("category_ids", []):
+            category = db.session.get(Category, category_id) if type(category_id) is int else None
+            if category:
+                db.session.add(CategoryAddon(category_id=category.id, addon_id=addon.id, price=addon.price))
+    db.session.commit()
+    return jsonify({"ok": True})
 
 
 @api_bp.route("/admin/menu/<int:item_id>", methods=["PUT", "DELETE"])
@@ -1882,6 +2343,9 @@ def admin_menu_item(item_id):
         img_error = validate_image_data_uri(payload["image"])
         if img_error:
             return error(img_error)
+        image_url, image_error = _store_uploaded_image(payload["image"])
+        if image_error:
+            return image_error
     if "name" in payload:
         item.name = payload["name"].strip()
     if "description" in payload:
@@ -1904,7 +2368,15 @@ def admin_menu_item(item_id):
     if "is_special" in payload:
         item.is_special = bool(payload["is_special"])
     if "image" in payload:
-        item.image_data = payload["image"] or None
+        item.image_data = image_url
+
+    options_error = _save_menu_item_options(
+        item,
+        payload.get("sizes") if "sizes" in payload else None,
+        payload.get("addons") if "addons" in payload else None,
+    )
+    if options_error:
+        return options_error
 
     db.session.commit()
     return jsonify({
@@ -2079,12 +2551,15 @@ def admin_team_collection():
     img_error = validate_image_data_uri(payload.get("photo"))
     if img_error:
         return error(img_error)
+    photo_url, image_error = _store_uploaded_image(payload.get("photo"))
+    if image_error:
+        return image_error
 
     member = TeamMember(
         name=name,
         role=(payload.get("role") or "").strip(),
         avatar_emoji=(payload.get("avatar") or "👤").strip() or "👤",
-        photo_data=(payload.get("photo") or None),
+        photo_data=photo_url,
         sort_order=TeamMember.query.count(),
     )
     db.session.add(member)
@@ -2109,6 +2584,9 @@ def admin_team_member(member_id):
         img_error = validate_image_data_uri(payload["photo"])
         if img_error:
             return error(img_error)
+        photo_url, image_error = _store_uploaded_image(payload["photo"])
+        if image_error:
+            return image_error
     if "name" in payload:
         member.name = payload["name"].strip()
     if "role" in payload:
@@ -2116,7 +2594,7 @@ def admin_team_member(member_id):
     if "avatar" in payload:
         member.avatar_emoji = payload["avatar"].strip() or member.avatar_emoji
     if "photo" in payload:
-        member.photo_data = payload["photo"] or None
+        member.photo_data = photo_url
 
     db.session.commit()
     return jsonify({"ok": True, "member": member.to_dict()})
