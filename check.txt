@@ -1,0 +1,214 @@
+# Executive Summary (10 lines)
+
+1. **Framework/runtime:** Flask 3.0.3; Python 3.12 ([requirements.txt](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/requirements.txt), [.python-version](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/.python-version)).
+2. **Database:** Flask-SQLAlchemy with SQLAlchemy and psycopg 3; `DATABASE_URL` selects PostgreSQL or the local SQLite fallback ([config.py:27](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py:27)).
+3. **Supabase:** No Supabase client or Supabase-specific feature is evident in the application code; actual production DB host and pooler URL are UNKNOWN.
+4. **External services:** Razorpay, Twilio, Cloudflare Turnstile, optional Sentry, Vercel Blob, and Redis; expected charges depend on provider plans and usage.
+5. **Connections/background:** No WebSockets or worker queue; order tracking polls every 8 seconds, delivery refreshes every 20 seconds, and a Vercel cron is configured.
+6. **Disk:** Production config rejects local upload storage; production uploads require Vercel Blob. Local development writes to disk ([config.py:118](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py:118)).
+7. **RAM:** Vercel is configured for 1,024 MB per function, a reasonable initial floor for comfortable deployment, not a measured benchmark ([vercel.json:10](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/vercel.json:10)).
+8. **Cost:** Exact monthly cost is UNKNOWN without traffic, order volume, provider plans, storage/egress, and region details.
+9. **Top blocker—production setup:** Required production DB, Redis, signing key, and persistent image-storage configuration must be provisioned; startup checks reject several missing settings.
+10. **Top blockers—go-live checks:** Fix the Razorpay `order.paid` amount-validation bypass and enroll the administrator in TOTP; otherwise online-payment integrity or admin access is at risk.
+
+## 1. OVERVIEW
+
+This is a restaurant/bakery ordering site with customer signup/login, menu browsing, checkout, order tracking, custom-cake requests, and COD or Razorpay payments. Administrators manage menu/content, orders, coupons, staff, and exports; delivery staff log in to view assigned orders and mark deliveries complete. WhatsApp ordering is represented in the model/UI, but checkout currently returns unavailable for that channel ([app/blueprints/api.py:1232](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/blueprints/api.py:1232)).
+
+Key structure:
+
+```text
+app/
+  __init__.py              app factory, middleware, health endpoint
+  models.py                SQLAlchemy models
+  auth.py                  TOTP and encrypted TOTP-secret helpers
+  storage.py               image validation/conversion and storage backends
+  shared_cache.py          Redis menu cache
+  blueprints/
+    main.py                HTML pages and SEO routes
+    api.py                 customer, checkout, admin, delivery, payment APIs
+    admin.py               admin login/dashboard pages
+  templates/               Jinja pages
+public/static/             CSS, JavaScript, image assets
+migrations/runner.py       custom versioned schema runner
+scripts/                   seed/build/migration scripts and load test
+tests/                     pytest suite
+wsgi.py                    WSGI app import and local runner
+```
+
+The factory is `create_app()` in [app/__init__.py:55](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/__init__.py:55); the WSGI entry point is [wsgi.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/wsgi.py).
+
+## 2. RUNTIME AND DEPENDENCIES
+
+**Python and Flask.** Python 3.12 is specified in [.python-version](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/.python-version) and the GitHub Actions workflow ([.github/workflows/ci.yml](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/.github/workflows/ci.yml)). Flask is pinned at 3.0.3.
+
+**Direct runtime requirements** from [requirements.txt](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/requirements.txt):
+
+| Group | Requirements | Use / notes |
+|---|---|---|
+| Web framework | `Flask==3.0.3`; `Werkzeug==3.0.3`; `Flask-Cors==4.0.1` | Flask app, Werkzeug helpers, configured CORS |
+| Database / ORM | `Flask-SQLAlchemy==3.1.1`; `psycopg[binary]==3.2.10` (Linux only) | SQLAlchemy is provided transitively; PostgreSQL uses psycopg 3 |
+| Auth / security | `Flask-Login==0.6.3`; `Flask-WTF==1.2.1`; `cryptography>=42.0.0,<48.0.0` | Admin/customer sessions, CSRF, TOTP-secret encryption |
+| Payments | No payment SDK | Razorpay is called directly over HTTPS |
+| Caching / rate limits | `Flask-Limiter[redis]==3.9.2` | Redis extra supports shared rate limits; custom Redis menu cache |
+| Email / SMS | No email/SMS SDK | Twilio SMS is called directly over HTTPS |
+| Files / images / exports | `Pillow>=10.4.0,<13.0.0`; `vercel-blob>=0.5.0,<1.0.0`; `openpyxl==3.1.5` | Image conversion, Vercel Blob uploads, XLSX exports |
+| Other | `python-dotenv==1.0.1`; `email-validator==2.1.1`; `sentry-sdk[flask]==2.20.0` | `.env` loading, optional error reporting; `email-validator` appears unused in application source |
+
+All direct dependencies are pinned exactly or bounded; none is unbounded. The cryptography, Pillow, and Vercel Blob requirements use version ranges rather than exact versions. Pillow and cryptography include native components, and psycopg uses its binary extra on Linux; the requirements do not declare separate OS packages. The dev requirements add pytest, pip-audit, and Ruff ([requirements-dev.txt](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/requirements-dev.txt)).
+
+**Production start.** The repo is configured for Vercel’s Python function using `wsgi.py`, with a 30-second maximum duration and 1 GB memory ([vercel.json](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/vercel.json)). There is no Gunicorn/Uwsgi/Waitress dependency or `Procfile`; tests explicitly assert Gunicorn and `Procfile` are absent ([tests/test_deployment_config.py:38](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/tests/test_deployment_config.py:38)). `wsgi.py` runs Flask’s development server only when executed directly, with `debug=False` and loopback binding ([wsgi.py:6](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/wsgi.py:6)). The README’s local `flask --app wsgi run` command is also the development server, not a self-hosted production command ([README.md](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/README.md)).
+
+## 3. DATABASE AND SUPABASE USAGE
+
+**Connection.** `DATABASE_URL` is parsed by SQLAlchemy; PostgreSQL URL schemes are normalized to `postgresql+psycopg://` ([config.py:27](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py:27)). When not on Vercel and no URL is configured, the fallback is SQLite at `local.db` beside `config.py`. The example URL is a local development connection, not evidence of the production endpoint. Given your statement that production is on Supabase, the actual Supabase **direct-vs-pooler URL/port is UNKNOWN**; check the deployed `DATABASE_URL` privately. Do not paste it into a report.
+
+**Pool.** PostgreSQL uses `pool_pre_ping`. `DB_POOL_MODE` defaults to `null` on Vercel and `queue` elsewhere. Queue mode defaults to pool size 5, max overflow 5, recycle 1,800 seconds; null mode uses SQLAlchemy `NullPool`. `DATABASE_POOLER_MODE` defaults to `session`; transaction poolers require setting it to `transaction` so psycopg prepared statements are disabled ([config.py:46](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py:46)). No Gunicorn worker/thread counts are configured; Vercel manages function concurrency.
+
+**Supabase-specific features.** No Supabase Auth, Storage, Realtime, Edge Function, client SDK, RLS policy, trigger, database function, or extension definition is present in the code/schema files. The app uses generic PostgreSQL through SQLAlchemy; the README only discusses connecting through a Supabase pooler. Replacing the database with plain managed PostgreSQL should be straightforward, subject to migration and connection settings. Whether RLS or other features are enabled in the Supabase dashboard is **UNKNOWN** and must be checked there.
+
+**Migrations.** This is a custom runner, not Flask-Migrate/Alembic: [migrations/runner.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/migrations/runner.py) tracks 11 versions in `schema_migrations`. The initial migration calls `db.create_all()`, with later migrations adding columns, indexes, constraints, and tables. Tests check idempotence and selected expected columns/indexes ([tests/test_migrations.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/tests/test_migrations.py)). A live database’s migration version and consistency with current models are **UNKNOWN**; the app factory does not automatically migrate or create tables ([tests/test_migrations.py:11](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/tests/test_migrations.py:11)). Run the documented `db-upgrade` operationally after backups, not as part of this read-only audit.
+
+**Models and growth.** Models in [app/models.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/models.py) cover:
+
+- `AdminUser`; `Customer` → addresses and orders; `CustomerAddress` → customer.
+- `Category` → menu items and category add-ons; `MenuItem` → sizes and item add-ons; `Addon`, `MenuItemSize`, `MenuItemAddon`, `CategoryAddon`.
+- `Order` → customer, delivery person, and order items; `OrderItem` snapshots item name/price/add-ons.
+- `DeliveryPerson`; `Coupon`; `TeamMember`; `SiteContent`.
+- `AuditLog`, `DeletedRecord`, `DashboardExportLog`, `PaymentWebhookEvent`.
+
+Orders and order items should grow fastest with sales. `AuditLog` grows with authenticated admin requests; webhook-event, export-log, and deleted-record tables also accumulate. No automated retention job for these operational tables is evident. Customer deletion anonymizes matching order fields and archives only name/phone, covered by [tests/test_retention.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/tests/test_retention.py).
+
+**Scale/query risks.** Customer history and admin order/menu lists are paginated; menu and order listing paths use eager loading, so no clear N+1 on those paths was found. The admin XLSX export loads all orders and items before building an in-memory workbook ([app/blueprints/api.py:1874](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/blueprints/api.py:1874)); delivery’s open-order list is unbounded ([app/blueprints/api.py:2904](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/blueprints/api.py:2904)); coupon and delivery-person lists are also unbounded. Admin statistics sum/count all orders on each call. These are likely future hotspots as history grows. The migration adds indexes for common order/customer/item filters; there is no evidence of an obvious user-controlled raw-SQL injection path.
+
+## 4. AUTHENTICATION AND SESSIONS
+
+- **Admin:** Flask-Login with password hashes, failed-login locking, session-version invalidation, and TOTP required in production. Enroll each admin before go-live; without a user TOTP secret or legacy shared secret, production login cannot satisfy its second factor ([app/blueprints/admin.py:42](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/blueprints/admin.py:42)).
+- **Customer:** phone plus password; reset codes are sent by optional Twilio SMS. No Supabase Auth or social login is used ([app/blueprints/api.py:882](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/blueprints/api.py:882)).
+- **Delivery:** staff name/password and a session cookie.
+- Flask’s default session is a signed client cookie, not a Redis or database session. Session data includes account IDs/version/activity; a stable shared `SECRET_KEY` is needed across instances. Cookie `SameSite=Lax` and secure-cookie flags are set from production detection ([config.py:100](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py:100)).
+- The app has in-process caches and locks, but no essential user/session state stored in memory. Site-content cache invalidation is process-local, so another instance can retain stale content until its 60-second TTL expires ([app/__init__.py:30](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/__init__.py:30)).
+
+## 5. EXTERNAL SERVICES AND INTEGRATIONS
+
+| Service | Variables / location | What may be billed |
+|---|---|---|
+| Razorpay | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`; API calls in [app/blueprints/api.py:147](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/blueprints/api.py:147), checkout and webhook handlers | Payment processing/transaction fees; confirm current merchant pricing with Razorpay |
+| Twilio SMS | `PASSWORD_RESET_SMS_ACCOUNT_SID`, `PASSWORD_RESET_SMS_AUTH_TOKEN`, `PASSWORD_RESET_SMS_FROM`; [app/blueprints/api.py:113](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/blueprints/api.py:113) | Outbound password-reset SMS and any number/account charges |
+| Cloudflare Turnstile | `CAPTCHA_ENABLED`, `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`; verification in [app/blueprints/api.py:84](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/blueprints/api.py:84) | Verification usage; confirm current plan/pricing with Cloudflare |
+| Sentry | `SENTRY_DSN`; initialization in [app/__init__.py:77](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/__init__.py:77) | Error/event volume if enabled; request data is scrubbed before sending |
+| Vercel Blob | `IMAGE_STORAGE`, `VERCEL_BLOB_READ_WRITE_TOKEN` or Vercel OIDC; [app/storage.py:50](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/storage.py:50) | Blob storage and transfer/egress under the applicable plan |
+| Redis | `REDIS_URL`; rate limits and public menu cache ([app/shared_cache.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/shared_cache.py), [app/extensions.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/extensions.py)) | Managed Redis instance/usage; no Redis provider or plan is specified in this repo |
+
+There is no email provider, push service, WhatsApp API, map/geocoding API, or analytics SDK. WhatsApp and social links are browser links; delivery JavaScript links to Google Maps using an address query, not a Maps API ([public/static/js/delivery.js:72](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/public/static/js/delivery.js:72)). Razorpay and Twilio use direct HTTPS requests; Turnstile verification is also an outbound HTTPS request. Exact current service prices are **UNKNOWN from code**.
+
+## 6. FILES, UPLOADS, AND STATIC ASSETS
+
+Uploads are converted to WebP and stored either on local disk or Vercel Blob ([app/storage.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/storage.py)). Local storage writes under `IMAGE_STORAGE_DIR` (default `public/uploads`); production config rejects `IMAGE_STORAGE=local`. Thus local uploads would be a persistent-disk blocker on an ephemeral platform, but this configuration requires the Vercel Blob backend in production ([config.py:115](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py:115)). There is no S3/R2 adapter today.
+
+Image inputs are validated and resized to at most 1,600 × 1,600; route validation limits admin images and cake references to 2 MB. Checkout rejects request bodies over 3 MB. There is no global `MAX_CONTENT_LENGTH` setting. Generated XLSX files are held in memory; logs go to a stream handler, not a local log file. The SQLite fallback writes to local disk when used; the ignored `instance/local.db` in the workspace is not tracked, and the configured fallback points to `local.db` beside `config.py`.
+
+Templates are server-rendered Jinja with vanilla JS/CSS; no React/Vue frontend or npm/Tailwind/webpack/Vite build step is present. Static files are served from `public/static` with fingerprinted URLs and long cache headers ([app/__init__.py:99](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/__init__.py:99)). Static assets total about **259 KB**; the visible hero WebP is about **19 KB**.
+
+## 7. REAL-TIME AND BACKGROUND WORK
+
+There are no WebSockets, SSE, Flask-SocketIO, Celery, RQ, APScheduler, or app-started worker threads. Tracking polls every 8 seconds ([public/static/js/track.js:21](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/public/static/js/track.js:21)); the delivery portal refreshes every 20 seconds ([public/static/js/delivery.js:169](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/public/static/js/delivery.js:169)). These repeated requests can become a traffic/cost multiplier with many concurrent users.
+
+Payment reconciliation is exposed both as a Flask CLI command and a protected HTTP route ([app/__init__.py:242](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/__init__.py:242), [app/blueprints/api.py:1543](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/blueprints/api.py:1543)). **Schedule mismatch:** `vercel.json` runs it at `0 2 * * *` (daily), while the README says every five minutes ([vercel.json:5](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/vercel.json:5), [README.md](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/README.md)). Confirm/fix the intended cadence before relying on reconciliation.
+
+Redis is used for rate-limit storage and menu caching. A local in-memory rate-limit fallback is configured; it is per process and therefore weaker across instances during Redis trouble.
+
+## 8. CONFIGURATION AND SECRETS
+
+The app loads `.env` from the project root. `.env` is ignored by Git; `.env.example` is committed and contains placeholders. The workspace has no `.env` file. No secret values are reproduced here.
+
+| Variable | Purpose | Required / default | Where read |
+|---|---|---|---|
+| `VERCEL` | Detect Vercel production behavior | Platform-provided; absent elsewhere | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 14–15 |
+| `FLASK_ENV` | Production-mode switch outside Vercel | Optional; production must be set for production behavior | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), line 15 |
+| `SECRET_KEY` | Flask cookie signing and TOTP encryption | Required in production; random ephemeral fallback outside production | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 16–23 |
+| `DATABASE_URL` | SQLAlchemy database connection | Required on Vercel; otherwise SQLite fallback | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 27–44 |
+| `DB_POOL_MODE` | Select `NullPool` or queue pool | Default `null` on Vercel, `queue` otherwise | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 46–53 |
+| `DATABASE_POOLER_MODE` | Psycopg prepared-statement behavior | Default `session`; set `transaction` for transaction pooling | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 47–63 |
+| `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_RECYCLE` | Queue-pool tuning | Defaults 5, 5, 1800 seconds | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 56–58 |
+| `REDIS_URL` | Shared rate-limit/cache backend | Required in production; empty outside it | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 67–72 |
+| `PERF_LOG`, `PERF_SLOW_QUERY_MS` | Optional request/query timing | Defaults off and 100 ms | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 73–74 |
+| `ADMIN_USERNAME` | Seeded administrator name | Default `admin` | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), line 76 |
+| `ADMIN_PASSWORD` | Seed-time admin password | Optional at runtime; required by seed script; secret | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), [scripts/seed.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/scripts/seed.py) |
+| `SUBADMIN_USERNAME`, `SUBADMIN_PASSWORD` | Optional menu-admin seed account | Defaults empty; password is secret | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 78–79 |
+| `FRONTEND_ORIGIN` | CORS/request-origin allowlist | Defaults to local development origin; set for deployment | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), line 82 |
+| `PUBLIC_SITE_URL` | Canonical URLs and sitemap | Optional; empty by default | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), line 83 |
+| `ADMIN_SESSION_IDLE_MINUTES`, `ADMIN_MAX_LOGIN_FAILURES` | Admin idle timeout/lockout | Defaults 30 minutes and 6 failures | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 105–106 |
+| `ADMIN_RESET_KEY`, `ADMIN_TOTP_SECRET` | Legacy admin recovery and shared TOTP | Optional; secrets; per-admin TOTP is preferable | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 107–108 |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Razorpay API and webhook verification | Optional; online payments/webhooks fail closed when unavailable | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 109–111 |
+| `RAZORPAY_TIMEOUT_SECONDS` | Razorpay HTTP timeout | Default 10 seconds | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), line 112 |
+| `AUTO_ACCEPT_ORDERS` | Auto-accept online orders | Default off | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), line 113 |
+| `CRON_SECRET` | Bearer authentication for reconciliation route | Optional to start; required for route to work; secret | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), line 114 |
+| `IMAGE_STORAGE`, `IMAGE_STORAGE_DIR` | Upload backend and local directory | Defaults local / `public/uploads`; production requires Vercel Blob | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 115–119 |
+| `VERCEL_BLOB_READ_WRITE_TOKEN` | Optional Blob SDK credential | Secret; Vercel OIDC may be used instead | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), line 117 |
+| `SENTRY_DSN` | Optional Sentry reporting | Optional | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), line 120 |
+| `CAPTCHA_ENABLED`, `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | Turnstile challenge | Disabled by default; both keys required when enabled; secret key is sensitive | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 121–130 |
+| `TURNSTILE_TIMEOUT_SECONDS` | Turnstile HTTP timeout | Default 5 seconds | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), line 124 |
+| `PASSWORD_RESET_SMS_ACCOUNT_SID`, `PASSWORD_RESET_SMS_AUTH_TOKEN`, `PASSWORD_RESET_SMS_FROM` | Twilio reset SMS | Optional; auth token is sensitive; reset fails if not configured | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 125–127 |
+| `PASSWORD_RESET_SMS_TIMEOUT_SECONDS` | Twilio HTTP timeout | Default 5 seconds | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), line 128 |
+| `VERCEL_GIT_COMMIT_SHA` | Fallback static asset fingerprint | Optional | [app/__init__.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/__init__.py), line 43 |
+| `TEST_POSTGRES_URL` | PostgreSQL integration-test connection | Tests only; optional | [tests/test_postgres_concurrency.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/tests/test_postgres_concurrency.py), [tests/deployment config](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/tests/test_deployment_config.py) |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT` | Local Compose PostgreSQL service | Compose-only; port defaults to 5432; password is sensitive | [docker-compose.yml](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/docker-compose.yml) |
+
+`BLOB_STORE_ID` and `VERCEL_OIDC_TOKEN` appear in the example environment file for the Blob/Vercel setup but are not directly read by application code; the SDK/platform may consume them. Git history contains `.env.example` but no `.env` path. I did not perform a full secret-pattern scan across every historical source diff, so history-wide embedded credentials are **UNKNOWN**; verify with a trusted local secret scanner before public release.
+
+**Production pitfalls:** `FRONTEND_ORIGIN` defaults to localhost; `SESSION_COOKIE_SECURE` is enabled only when `VERCEL` or `FLASK_ENV=production` marks the deployment as production. `ProxyFix` is not configured, so self-hosted reverse-proxy deployments should validate forwarded-host/IP handling. No debug-true setting was found. HTTPS/HSTS and CSP headers are added in [app/__init__.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/__init__.py).
+
+## 9. PACKAGING AND DEPLOYMENT READINESS
+
+- [vercel.json](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/vercel.json) defines the WSGI function, Mumbai region `bom1`, 1 GB memory, 30-second duration, static cache headers, and the daily reconciliation cron.
+- [docker-compose.yml](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/docker-compose.yml) launches PostgreSQL 16 only, bound to loopback with a named data volume; it does not build/run the Flask app.
+- A GitHub Actions workflow runs SQLite-marked tests, dependency audit, Ruff checks, and PostgreSQL-marked tests against PostgreSQL 16 ([.github/workflows/ci.yml](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/.github/workflows/ci.yml)).
+- No Dockerfile, Procfile, Render/Fly/Railway config, or other app-server config was found.
+- `GET /health` checks the database and configured Redis, returning 503 on failure ([app/__init__.py:303](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/__init__.py:303)). Startup does not normally connect to the database; an unavailable DB is reflected by health checks or later requests rather than a general startup probe.
+- Tests use pytest. CI commands are `pytest -q -m "not postgres"` and `pytest -q -m postgres`; there are about 60 test functions by source count. Coverage percentage is UNKNOWN; no coverage report/config was found. I did not run tests, to honor the read-only request and avoid generated files.
+- Git default branch is `main`; remote is GitHub `KinGMssN/suren_pastries`. There are 88 tracked files; tracked working files are about 0.7 MB, and packed Git objects are about 4.4 MB (includes history).
+
+## 10. RESOURCE AND TRAFFIC ESTIMATE
+
+**Memory/CPU.** The app’s configured Vercel memory is 1 GB. Pillow decodes, resizes, and recompresses uploaded images; OpenPyXL builds the dashboard workbook in `BytesIO`; the export loads all orders/items before generating it. These make image uploads and large exports the likely memory/CPU peaks. **1 GB is a conservative starting estimate based on configuration, not measured usage**; capacity for high-resolution malicious images or large exports should be benchmarked and bounded.
+
+**Likely traffic hotspots:** public menu/home pages, checkout/order creation, Razorpay callbacks, and order-tracking polling. Tracking polls every 8 seconds and delivery refreshes every 20 seconds. Redis menu caching uses a 60-second TTL; public responses also have short CDN cache headers. Admin stats and full exports get more expensive as order history grows.
+
+**Abuse controls:** rate limits exist for admin/customer/delivery login, password resets, checkout, coupons, tracking, cron, and webhooks ([app/blueprints/api.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/blueprints/api.py)). Redis is required for production rate-limit storage. There is no global request-size limit; individual checkout/image paths apply limits. Consider a global limit and pagination/retention for exports and delivery queues. Exact sustainable traffic/concurrency is UNKNOWN without load testing.
+
+## 11. SECURITY AND RELIABILITY ISSUES THAT AFFECT DEPLOYMENT
+
+| Severity | Finding |
+|---|---|
+| **BLOCKER** | Razorpay webhook handling accepts `order.paid` for a matched Razorpay order without requiring the expected amount or currency. `payment.captured` does check these; `order.paid` bypasses the check ([app/blueprints/api.py:1523](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/blueprints/api.py:1523)). Require matching amount/currency before marking an order paid before enabling online payments. |
+| **BLOCKER (provisioning)** | Production admin login requires TOTP, but configuration does not require that a TOTP secret has been enrolled. Provision each admin before launch or admin login will fail ([app/blueprints/api.py:736](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/blueprints/api.py:736)). |
+| **BLOCKER (deployment config)** | Production startup requires `SECRET_KEY`, `REDIS_URL`, and non-local image storage; Vercel also requires PostgreSQL `DATABASE_URL`. Verify these settings and persistent Blob access in the actual deployment environment ([config.py:17](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py:17), [config.py:68](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py:68), [config.py:118](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py:118)). |
+| **SHOULD FIX** | The reconciliation cron is daily in `vercel.json`, while documentation says every five minutes. This can leave payment state unreconciled much longer than intended. |
+| **SHOULD FIX** | Password-reset SMS is rate-limited by request source, but there is no visible per-phone send cooldown. Distributed requests could increase SMS cost; add per-account/phone throttling and monitor provider spend ([app/blueprints/api.py:907](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/blueprints/api.py:907)). |
+| **SHOULD FIX** | Full dashboard export and active delivery-order listing are unbounded. Add limits/streaming or retention before substantial order growth ([app/blueprints/api.py:1874](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/blueprints/api.py:1874), [app/blueprints/api.py:2904](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/blueprints/api.py:2904)). |
+| **SHOULD FIX** | No global request-body limit is configured. Some endpoints cap payloads/images, but enforce a platform/app-wide limit as defense in depth. |
+| **SHOULD FIX** | Backups are documented as an operator responsibility, not configured in this repo. Confirm provider backups, retention, and restore drills before storing live customer/order data ([README.md](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/README.md)). |
+| **NICE TO HAVE** | Admin logout is a state-changing GET route; make it POST for consistent CSRF-safe semantics ([app/blueprints/admin.py:73](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/blueprints/admin.py:73)). |
+| **No issue evidenced** | No obvious SQL-injection path found; ORM filters and parameterized SQL are used. Checkout recalculates totals from database prices and has an idempotency key/unique constraint. CSRF protection is initialized globally, with the signed Razorpay webhook exempted; webhook signatures are checked ([app/__init__.py:143](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/__init__.py:143), [app/blueprints/api.py:1494](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/blueprints/api.py:1494)). |
+| **Secrets** | `.env` is ignored and was not present/tracked; only `.env.example` appears in `.env*` Git history. Test-only secret literals exist in test configuration/CI and should remain test-only ([tests/conftest.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/tests/conftest.py), [.github/workflows/ci.yml](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/.github/workflows/ci.yml)). No production credential was identified in the reviewed configuration; a complete historical secret scan remains UNKNOWN. |
+
+## 12. PORTABILITY SCORECARD
+
+| Question | Score | Justification |
+|---|---:|---|
+| Can it run in a Docker container as-is? | **2/5** | Compose only starts PostgreSQL; no app Dockerfile or production WSGI server is supplied. |
+| Can the database move to plain managed Postgres? | **5/5** | Generic SQLAlchemy/psycopg PostgreSQL access; no Supabase-only API integration found. |
+| Can file storage move to S3/R2? | **3/5** | Storage function abstracts writes and stores resulting URLs, but only local and Vercel Blob backends exist; S3/R2 and CSP support need adding. |
+| Can it run on multiple instances (stateless)? | **4/5** | Signed-cookie sessions, PostgreSQL, Redis, and Blob support are suitable; instances must share the signing key, and local caches can briefly diverge. |
+| Can it run on a small 512 MB to 1 GB instance? | **3/5** | Likely plausible at low traffic, but Pillow processing and unbounded XLSX export are memory peaks; configured Vercel size is 1 GB and no benchmark is available. |
+
+### Questions I could not answer from the code
+
+- What are the expected daily orders, number of restaurants/branches, peak concurrent customers, and expected delivery staff?
+- Is the live `DATABASE_URL` using Supabase direct PostgreSQL or a session/transaction pooler, and what are the Supabase project’s RLS/backup settings?
+- Is this repo currently deployed to Vercel, or is another host intended? What is the intended payment-reconciliation cadence?
+- What are the hosting, Redis, Blob, and monitoring plans/regions, and the monthly budget?
+- Is the domain already owned and what production origin should be allowed?
+- What backup retention, recovery-time, and recovery-point objectives are required?
+- Has a full local secret scan of all Git history been run?

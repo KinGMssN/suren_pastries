@@ -25,6 +25,7 @@ from app.models import AdminUser
 
 
 STATIC_FOLDER = Path(__file__).resolve().parent.parent / "public" / "static"
+STATIC_MANIFEST = STATIC_FOLDER / "manifest.json"
 UPLOAD_FOLDER = Path(__file__).resolve().parent.parent / "public" / "uploads"
 SITE_CONTENT_CACHE_TTL = 60
 _site_content_cache_lock = RLock()
@@ -43,6 +44,24 @@ def _static_asset_fingerprint(filename):
         return (os.environ.get("VERCEL_GIT_COMMIT_SHA") or "dev")[:16]
     stat = Path(path).stat()
     return _fingerprint_static_file(path, stat.st_mtime_ns, stat.st_size)
+
+
+@lru_cache(maxsize=1)
+def _static_manifest():
+    try:
+        manifest = json.loads(STATIC_MANIFEST.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return manifest if isinstance(manifest, dict) else {}
+
+
+def _hashed_static_name(filename):
+    """Use a built asset only when the manifest and physical file agree."""
+    hashed_name = _static_manifest().get(filename)
+    if not isinstance(hashed_name, str):
+        return filename
+    target = safe_join(str(STATIC_FOLDER), hashed_name)
+    return hashed_name if target and Path(target).is_file() else filename
 
 def invalidate_site_content_cache():
     with _site_content_cache_lock:
@@ -104,6 +123,11 @@ def create_app(config_class=Config):
         if hashed:
             original_name = hashed.group(1) + hashed.group(3)
             original = f"{directory}/{original_name}" if directory else original_name
+            hashed_path = safe_join(str(STATIC_FOLDER), filename)
+            if hashed_path and Path(hashed_path).is_file():
+                response = send_from_directory(STATIC_FOLDER, filename)
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+                return response
             if _static_asset_fingerprint(original) != hashed.group(2):
                 from flask import abort
                 abort(404)
@@ -131,11 +155,7 @@ def create_app(config_class=Config):
     def fingerprint_static_urls(endpoint, values):
         if endpoint == "static" and values.get("filename"):
             filename = values["filename"]
-            directory, _, basename = filename.rpartition("/")
-            stem, suffix = os.path.splitext(basename)
-            fingerprint = _static_asset_fingerprint(filename)
-            hashed_name = f"{stem}.{fingerprint}{suffix}"
-            values["filename"] = f"{directory}/{hashed_name}" if directory else hashed_name
+            values["filename"] = _hashed_static_name(filename)
 
     db.init_app(app)
     login_manager.init_app(app)
