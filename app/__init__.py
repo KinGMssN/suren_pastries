@@ -24,7 +24,7 @@ from app.extensions import csrf, db, login_manager, limiter
 from app.models import AdminUser
 
 
-STATIC_FOLDER = Path(__file__).resolve().parent.parent / "public" / "static"
+STATIC_FOLDER = Path(__file__).resolve().parent / "static"
 UPLOAD_FOLDER = Path(__file__).resolve().parent.parent / "public" / "uploads"
 SITE_CONTENT_CACHE_TTL = 60
 _site_content_cache_lock = RLock()

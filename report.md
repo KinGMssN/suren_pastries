@@ -58,11 +58,12 @@ suren_pastries-main/
 │       ├── main.py          Public page routes
 │       ├── api.py           Customer, checkout, admin, and delivery APIs
 │       └── admin.py         Admin login and dashboard routes
-├── app/templates/           Jinja2 templates
-│   └── admin/               Admin login and dashboard templates
-├── public/static/
-│   ├── css/                 Page and component stylesheets
-│   └── js/                  Browser-side application behavior
+│   ├── templates/           Jinja2 templates
+│   │   └── admin/           Admin login and dashboard templates
+│   └── static/
+│       ├── css/             Page and component stylesheets
+│       ├── images/          Static images
+│       └── js/              Browser-side application behavior
 ├── migrations/
 │   └── runner.py            Custom versioned database migrations
 ├── scripts/
@@ -437,12 +438,11 @@ flask --app wsgi db-upgrade
 
 1. Reads and cleans the CSV
 2. Maps source category names to display categories
-3. Generates sized pizza variants
-4. Generates cheese/Schezwan variant rows
+3. Collects size options from the CSV size columns
+4. Collects add-ons from the CSV rows
 5. Writes `app/menu_data.py`
-6. Writes `public/static/js/menu-variants.js`
 
-The generated files feed database seeding and browser menu customisation. The CSV should be changed instead of manually editing generated output.
+The generated Python data feeds database seeding. Browser menu customisation loads `app/static/js/menu-variants.js`. The CSV should be changed instead of manually editing generated menu data.
 
 ## 14. Deployment
 

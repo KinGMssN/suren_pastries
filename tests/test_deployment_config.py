@@ -33,26 +33,49 @@ def test_environment_example_lists_only_configuration_placeholders():
 def test_vercel_deployment_uses_wsgi_and_publishes_static_assets():
     vercel = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))
     assert "wsgi.py" in vercel["functions"]
+    assert {
+        "source": "/static/(.*)",
+        "destination": "/wsgi.py",
+    } in vercel["rewrites"]
     assert (ROOT / ".python-version").read_text(encoding="utf-8").strip() == "3.12"
-    assert (ROOT / "public" / "static" / "css" / "main.css").is_file()
+    assert (ROOT / "app" / "static" / "css" / "main.css").is_file()
     assert "gunicorn" not in (ROOT / "requirements.txt").read_text(encoding="utf-8")
     assert not (ROOT / "Procfile").exists()
     assert not (ROOT / "runtime.txt").exists()
 
 
-def test_static_assets_remain_available_to_local_flask_development(client):
-    response = client.get("/static/css/main.css")
+def test_all_static_assets_resolve_with_and_without_fingerprints(app, client):
+    from flask import url_for
 
-    assert response.status_code == 200
-    assert response.mimetype == "text/css"
-    assert response.headers["Cache-Control"] == (
-        "public, max-age=31536000, immutable"
-    )
+    static_root = ROOT / "app" / "static"
+    asset_paths = [
+        path.relative_to(static_root).as_posix()
+        for path in static_root.rglob("*")
+        if path.is_file()
+    ]
+    assert asset_paths
+
+    with app.test_request_context():
+        fingerprinted_urls = [
+            url_for("static", filename=asset_path)
+            for asset_path in asset_paths
+        ]
+
+    for asset_path, fingerprinted_url in zip(asset_paths, fingerprinted_urls):
+        response = client.get(fingerprinted_url)
+        assert response.status_code == 200, fingerprinted_url
+        assert response.headers["Cache-Control"] == (
+            "public, max-age=31536000, immutable"
+        )
+
+        response = client.get(f"/static/{asset_path}")
+        assert response.status_code == 200, asset_path
+
     html = client.get("/home").get_data(as_text=True)
     assert "?v=" not in html
     hashed_assets = re.findall(r"/static/[^\s\"']+\.[a-f0-9]{16}\.css", html)
     assert hashed_assets
-    assert client.get(hashed_assets[0]).status_code == 200
+    assert all(client.get(asset_url).status_code == 200 for asset_url in hashed_assets)
 
 
 def test_vercel_requires_external_postgresql():
