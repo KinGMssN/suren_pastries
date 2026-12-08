@@ -12,4 +12,4 @@ openpyxl==3.1.5
 sentry-sdk[flask]==2.20.0
 cryptography>=42.0.0,<48.0.0
 Pillow>=10.4.0,<13.0.0
-vercel-blob>=0.5.0,<1.0.0
+vercel-blob>=0.6.2,<1.0.0
