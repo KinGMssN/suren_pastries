@@ -119,6 +119,27 @@ body{font-family:'DM Sans',sans-serif;background:#F0EDE8;color:var(--dark)}
 .table td{padding:12px 16px;border-bottom:1px solid var(--border)}
 .table tr:last-child td{border-bottom:none}
 .table tr:hover td{background:#FFFAF7}
+.orders-table-card{overflow:hidden}
+.orders-table-scroll{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.orders-table{min-width:920px;table-layout:fixed}
+.orders-col-id{width:190px}
+.orders-col-customer{width:135px}
+.orders-col-items{width:auto}
+.orders-col-total{width:95px}
+.orders-col-channel{width:90px}
+.orders-col-status{width:230px}
+.orders-table th,.orders-table td{vertical-align:middle}
+.orders-table td{overflow-wrap:anywhere}
+.orders-table td:nth-child(4){white-space:nowrap;font-weight:600}
+.order-id-value{display:block;font:500 11px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere;color:var(--muted)}
+.order-items-cell{line-height:1.55}
+.order-total-cell{white-space:nowrap;font-weight:600}
+.order-channel-cell{text-transform:capitalize}
+.order-status-cell{min-width:0}
+.order-delivery-assignment{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center}
+.order-delivery-assignment .form-input{width:100%;min-width:0}
+.order-status-cell>[data-action="update-order-status"]{width:100%;margin-top:7px}
+.order-status-cell .cake-quote-input{max-width:100%;margin-bottom:6px}
 .tstatus{font-size:11px;font-weight:600;padding:3px 10px;border-radius:20px}
 .s-pending{background:#FFF3E0;color:#E65100}
 .s-accepted{background:#FFF8E1;color:#8D6E00}
@@ -153,6 +174,7 @@ body{font-family:'DM Sans',sans-serif;background:#F0EDE8;color:var(--dark)}
 .modal{position:static;display:block;height:auto;z-index:auto;background:var(--surface);border-radius:16px;padding:32px;width:400px;max-width:90vw}.modal h3{font-family:'Playfair Display',serif;font-size:22px;margin-bottom:20px}
 .form-group{margin-bottom:16px}
 .form-label{font-size:12px;font-weight:600;letter-spacing:1px;text-transform:uppercase;color:var(--muted);margin-bottom:6px;display:block}
+.form-hint{font-size:12px;line-height:1.5;color:var(--muted);margin:0 0 16px}
 .form-input{width:100%;padding:10px 14px;border:1px solid var(--border);border-radius:8px;font-family:'DM Sans',sans-serif;font-size:14px;outline:none;transition:border 0.2s}
 .form-input:focus{border-color:var(--accent)}
 .form-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}

@@ -5,7 +5,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from flask_login import UserMixin
 from werkzeug.security import check_password_hash, generate_password_hash
-from sqlalchemy import Numeric
+from sqlalchemy import Numeric, UniqueConstraint
 
 from app.extensions import db
 
@@ -267,6 +267,8 @@ class DeliveryPerson(db.Model):
     phone = db.Column(db.String(20), default="")
     password_hash = db.Column(db.String(255), nullable=True)
     active = db.Column(db.Boolean, default=True)
+    phone_verified = db.Column(db.Boolean, nullable=False, default=False)
+    session_version = db.Column(db.Integer, nullable=False, default=0)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     def set_password(self, raw_password: str) -> None:
@@ -276,7 +278,33 @@ class DeliveryPerson(db.Model):
         return bool(self.password_hash) and check_password_hash(self.password_hash, raw_password)
 
     def to_dict(self):
-        return {"id": self.id, "name": self.name, "phone": self.phone, "active": self.active}
+        return {
+            "id": self.id,
+            "name": self.name,
+            "phone": self.phone,
+            "active": self.active,
+            "phone_verified": self.phone_verified,
+            "registered": bool(self.password_hash),
+        }
+
+
+class DeliveryAuthChallenge(db.Model):
+    __tablename__ = "delivery_auth_challenges"
+    __table_args__ = (
+        UniqueConstraint("phone", "purpose", name="uq_delivery_auth_challenge_phone_purpose"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    phone = db.Column(db.String(20), nullable=False)
+    purpose = db.Column(db.String(20), nullable=False)
+    otp_hash = db.Column(db.String(255), nullable=True)
+    expires_at = db.Column(db.DateTime, nullable=True)
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+    sent_at = db.Column(db.DateTime, nullable=True)
+    window_started_at = db.Column(db.DateTime, nullable=True)
+    request_count = db.Column(db.Integer, nullable=False, default=0)
+    verification_token_hash = db.Column(db.String(255), nullable=True)
+    token_expires_at = db.Column(db.DateTime, nullable=True)
 
 
 ORDER_STATUSES = ["pending", "accepted", "preparing", "ready", "delivered", "rejected"]

@@ -58,7 +58,7 @@ def create_order(person=None, status="ready", channel="cod"):
 
 def test_delivery_endpoints_require_authentication_and_limit_orders(app, client):
     with app.app_context():
-        person = DeliveryPerson(name="Assigned Courier", active=True)
+        person = DeliveryPerson(name="Assigned Courier", phone="9000000001", active=True)
         person.set_password("a-long-test-password")
         db.session.add(person)
         order = create_order(person)
@@ -80,7 +80,7 @@ def test_delivery_endpoints_require_authentication_and_limit_orders(app, client)
 
     login = client.post(
         "/api/delivery/login",
-        json={"name": "Assigned Courier", "password": "a-long-test-password"},
+        json={"phone": "9000000001", "password": "a-long-test-password"},
     )
     assert login.status_code == 200
 
@@ -293,7 +293,7 @@ def test_admin_rejection_is_terminal_and_visible_to_customer(app, client):
 
 def test_delivery_requires_ready_status_and_cod_confirmation(app, client):
     with app.app_context():
-        person = DeliveryPerson(name="Ready Courier", active=True)
+        person = DeliveryPerson(name="Ready Courier", phone="9000000002", active=True)
         person.set_password("another-long-test-password")
         db.session.add(person)
         order = create_order(person, status="preparing")
@@ -301,7 +301,7 @@ def test_delivery_requires_ready_status_and_cod_confirmation(app, client):
 
     assert client.post(
         "/api/delivery/login",
-        json={"name": "Ready Courier", "password": "another-long-test-password"},
+        json={"phone": "9000000002", "password": "another-long-test-password"},
     ).status_code == 200
     response = client.post(
         f"/api/delivery/orders/{order_id}/deliver",
@@ -1120,7 +1120,7 @@ def test_unverified_online_orders_cannot_be_assigned_or_fulfilled(app, client):
     with app.app_context():
         admin = AdminUser(username="payment-test-admin", role="super_admin")
         admin.set_password("payment-test-password")
-        person = DeliveryPerson(name="Payment Test Courier", active=True)
+        person = DeliveryPerson(name="Payment Test Courier", phone="9000000003", active=True)
         person.set_password("payment-test-courier-password")
         db.session.add_all([admin, person])
         db.session.flush()
@@ -1150,7 +1150,7 @@ def test_unverified_online_orders_cannot_be_assigned_or_fulfilled(app, client):
 
     courier_login = client.post(
         "/api/delivery/login",
-        json={"name": "Payment Test Courier", "password": "payment-test-courier-password"},
+        json={"phone": "9000000003", "password": "payment-test-courier-password"},
     )
     assert courier_login.status_code == 200
     assert client.post(
@@ -1183,7 +1183,7 @@ def test_legacy_whatsapp_orders_cannot_be_assigned_or_fulfilled(app, client):
     with app.app_context():
         admin = AdminUser(username="whatsapp-test-admin", role="super_admin")
         admin.set_password("whatsapp-test-password")
-        person = DeliveryPerson(name="WhatsApp Test Courier", active=True)
+        person = DeliveryPerson(name="WhatsApp Test Courier", phone="9000000004", active=True)
         person.set_password("whatsapp-test-courier-password")
         db.session.add_all([admin, person])
         db.session.flush()
@@ -1212,7 +1212,7 @@ def test_legacy_whatsapp_orders_cannot_be_assigned_or_fulfilled(app, client):
 
     client.post(
         "/api/delivery/login",
-        json={"name": "WhatsApp Test Courier", "password": "whatsapp-test-courier-password"},
+        json={"phone": "9000000004", "password": "whatsapp-test-courier-password"},
     )
     assert client.post(
         f"/api/delivery/orders/{ready_order_id}/deliver",

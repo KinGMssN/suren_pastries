@@ -258,9 +258,9 @@ async function loadOrders(loadNextPage = false) {
     }
     const rows = orders.map(o => `
       <tr>
-        <td>${o.order_number}</td>
-        <td>${o.customer_name}</td>
-        <td>${o.items.map(i => `${i.qty}× ${escapeHtml(i.name)}`).join(', ')}
+        <td class="order-id-cell"><span class="order-id-value">${escapeHtml(o.order_number)}</span></td>
+        <td class="order-customer-cell">${escapeHtml(o.customer_name)}</td>
+        <td class="order-items-cell">${o.items.map(i => `${i.qty}× ${escapeHtml(i.name)}`).join(', ')}
           ${o.custom_cake_details ? `<div class="cake-order-details">
             ${escapeHtml(o.custom_cake_details.description)}
             <br>Needed: ${escapeHtml(o.custom_cake_details.required_date)}
@@ -268,8 +268,8 @@ async function loadOrders(loadNextPage = false) {
           </div>` : ''}
         </td>
         <td>₹${o.total}</td>
-        <td style="text-transform:capitalize">${o.channel}</td>
-        <td>
+        <td class="order-channel-cell">${escapeHtml(o.channel)}</td>
+        <td class="order-status-cell">
           ${o.status === 'ready' ? `
             <div class="order-delivery-assignment">
               <label class="sr-only" for="delivery-person-${o.id}">Delivery partner for order ${escapeHtml(o.order_number)}</label>
@@ -848,13 +848,13 @@ async function loadDeliveryStaff() {
         <div class="me-card-top">
           <div class="me-emoji">🚴</div>
           <div class="me-info">
-            <div class="me-name">${p.name} ${p.active ? '' : '<span style="color:var(--muted);font-weight:400">(inactive)</span>'}</div>
-            <div class="me-cat">${p.phone || 'No phone on file'}</div>
+            <div class="me-name">${escapeHtml(p.name)} ${!p.registered ? '<span style="color:var(--muted);font-weight:400">(registration pending)</span>' : p.active ? '' : '<span style="color:var(--muted);font-weight:400">(inactive)</span>'}</div>
+            <div class="me-cat">${escapeHtml(p.phone || 'No phone on file')}</div>
           </div>
         </div>
         <div class="me-actions">
           <button class="me-btn" data-action="edit-delivery-person" data-item="${encodeObj(p)}">Edit</button>
-          <button class="me-btn" data-action="toggle-delivery-person" data-id="${p.id}">${p.active ? 'Deactivate' : 'Activate'}</button>
+          <button class="me-btn" data-action="toggle-delivery-person" data-id="${p.id}" ${!p.registered ? 'disabled title="Registration must be completed first"' : ''}>${p.active ? 'Deactivate' : 'Activate'}</button>
           <button class="me-btn me-del" data-action="delete-delivery-person" data-id="${p.id}">Delete</button>
         </div>
       </div>
@@ -868,8 +868,6 @@ function showDeliveryModal() {
   editingDeliveryId = null;
   document.getElementById('delivery-modal-title').textContent = 'Add delivery person';
   ['id', 'name', 'phone'].forEach(f => document.getElementById('dp-' + f).value = '');
-  document.getElementById('dp-password').value = '';
-  document.getElementById('dp-password').required = true;
   document.getElementById('deliveryModal').classList.add('show');
 }
 function openEditDeliveryModal(person) {
@@ -878,8 +876,6 @@ function openEditDeliveryModal(person) {
   document.getElementById('dp-id').value = person.id;
   document.getElementById('dp-name').value = person.name;
   document.getElementById('dp-phone').value = person.phone || '';
-  document.getElementById('dp-password').value = '';
-  document.getElementById('dp-password').required = false;
   document.getElementById('deliveryModal').classList.add('show');
 }
 function hideDeliveryModal() { document.getElementById('deliveryModal').classList.remove('show'); }
@@ -888,13 +884,8 @@ async function submitDeliveryPerson() {
   const payload = {
     name: document.getElementById('dp-name').value.trim(),
     phone: document.getElementById('dp-phone').value.trim(),
-    password: document.getElementById('dp-password').value,
   };
   if (!payload.name) { toast('Name is required'); return; }
-  if (!editingDeliveryId && payload.password.length < 12) {
-    toast('A delivery password of at least 12 characters is required');
-    return;
-  }
   try {
     if (editingDeliveryId) {
       await api(`/delivery-people/${editingDeliveryId}`, { method: 'PUT', body: JSON.stringify(payload) });

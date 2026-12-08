@@ -341,6 +341,26 @@ def _remove_admin_totp_secret(connection):
         ))
 
 
+def _add_delivery_authentication(connection):
+    inspector = inspect(connection)
+    tables = set(inspector.get_table_names())
+    if "delivery_people" not in tables:
+        raise RuntimeError("Cannot add delivery authentication fields before delivery_people exists.")
+    columns = {column["name"] for column in inspector.get_columns("delivery_people")}
+    additions = {
+        "phone": "VARCHAR(20) NULL",
+        "phone_verified": "BOOLEAN NOT NULL DEFAULT FALSE",
+        "session_version": "INTEGER NOT NULL DEFAULT 0",
+    }
+    for name, definition in additions.items():
+        if name not in columns:
+            connection.execute(text(
+                f'ALTER TABLE "delivery_people" ADD COLUMN "{name}" {definition}'
+            ))
+    from app.models import DeliveryAuthChallenge
+    DeliveryAuthChallenge.__table__.create(connection, checkfirst=True)
+
+
 _MIGRATIONS = (
     (1, "create_base_schema", _create_base_schema),
     (2, "add_auth_checkout_and_inventory_columns", _add_model_columns),
@@ -356,6 +376,7 @@ _MIGRATIONS = (
     # that now-obsolete, nullable field without touching admin or business data.
     (11, "add_per_user_admin_totp_secret", _add_admin_totp_secret),
     (12, "remove_admin_totp_secret", _remove_admin_totp_secret),
+    (13, "add_delivery_partner_authentication", _add_delivery_authentication),
 )
 
 

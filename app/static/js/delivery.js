@@ -1,4 +1,5 @@
 const DELIVERY_API_BASE = window.API_BASE || '';
+const deliveryAuth = { registerPhone: '', resetPhone: '', registerToken: '', resetToken: '', timers: {} };
 
 const STATUS_LABEL = { pending: 'New', preparing: 'Preparing', ready: 'Ready for pickup', delivered: 'Delivered' };
 
@@ -13,7 +14,20 @@ function addText(parent, tag, className, value) {
 function showDeliveryError(message) {
   const error = document.getElementById('delivery-error');
   error.textContent = message;
+  error.classList.remove('dl-success');
   error.hidden = false;
+}
+
+function showDeliveryNotice(message) {
+  const notice = document.getElementById('delivery-error');
+  notice.textContent = message;
+  notice.classList.add('dl-success');
+  notice.hidden = false;
+}
+
+function showAuthPanel(name) {
+  document.querySelectorAll('.dl-auth-panel').forEach(panel => { panel.hidden = panel.id !== `delivery-panel-${name}`; });
+  document.getElementById('delivery-work').hidden = true;
 }
 
 async function readResponse(response) {
@@ -26,14 +40,114 @@ async function readResponse(response) {
 }
 
 function showLogin() {
-  document.getElementById('delivery-login-form').hidden = false;
+  showAuthPanel('login');
   document.getElementById('delivery-work').hidden = true;
 }
 
 function showWork() {
-  document.getElementById('delivery-login-form').hidden = true;
+  document.querySelectorAll('.dl-auth-panel').forEach(panel => { panel.hidden = true; });
   document.getElementById('delivery-work').hidden = false;
 }
+
+function startResendCountdown(buttonId, seconds = 60) {
+  const button = document.getElementById(buttonId);
+  clearInterval(deliveryAuth.timers[buttonId]);
+  let remaining = seconds;
+  button.disabled = true;
+  button.textContent = `Resend code in ${remaining}s`;
+  deliveryAuth.timers[buttonId] = setInterval(() => {
+    remaining -= 1;
+    if (remaining <= 0) {
+      clearInterval(deliveryAuth.timers[buttonId]);
+      button.disabled = false;
+      button.textContent = 'Resend code';
+    } else button.textContent = `Resend code in ${remaining}s`;
+  }, 1000);
+}
+
+function setFormError(id, message) {
+  const error = document.getElementById(id);
+  error.textContent = message;
+  error.hidden = false;
+}
+
+function clearFormError(id) {
+  const error = document.getElementById(id);
+  error.textContent = '';
+  error.hidden = true;
+}
+
+async function postDelivery(path, payload) {
+  const response = await fetch(`${DELIVERY_API_BASE}/api/delivery/${path}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  });
+  return readResponse(response);
+}
+
+async function requestDeliveryCode(phone, path, errorId, panel, resendId) {
+  clearFormError(errorId);
+  try {
+    const result = await postDelivery(path, { phone });
+    if (panel === 'register-otp') deliveryAuth.registerPhone = phone;
+    else deliveryAuth.resetPhone = phone;
+    showAuthPanel(panel);
+    startResendCountdown(resendId, result.resend_after || 60);
+  } catch (err) { setFormError(errorId, err.message || 'Could not send a verification code.'); }
+}
+
+document.getElementById('delivery-register-phone-form').addEventListener('submit', event => {
+  event.preventDefault();
+  requestDeliveryCode(document.getElementById('register-phone').value.trim(), 'register/request-otp', 'register-phone-error', 'register-otp', 'register-resend');
+});
+
+document.getElementById('delivery-register-otp-form').addEventListener('submit', async event => {
+  event.preventDefault(); clearFormError('register-otp-error');
+  try {
+    const result = await postDelivery('register/verify-otp', { phone: deliveryAuth.registerPhone, code: document.getElementById('register-code').value });
+    deliveryAuth.registerToken = result.verification_token;
+    showAuthPanel('register-password');
+  } catch (err) { setFormError('register-otp-error', err.message); }
+});
+
+document.getElementById('delivery-register-password-form').addEventListener('submit', async event => {
+  event.preventDefault(); clearFormError('register-password-error');
+  const password = document.getElementById('register-password').value;
+  const confirm_password = document.getElementById('register-confirm-password').value;
+  try {
+    await postDelivery('register/complete', { phone: deliveryAuth.registerPhone, verification_token: deliveryAuth.registerToken, password, confirm_password });
+    document.getElementById('delivery-phone').value = deliveryAuth.registerPhone;
+    document.getElementById('delivery-password').value = '';
+    deliveryAuth.registerToken = '';
+    showAuthPanel('login'); showDeliveryNotice('Account created. Sign in with your phone number and password.');
+  } catch (err) { setFormError('register-password-error', err.message); }
+});
+
+document.getElementById('delivery-reset-phone-form').addEventListener('submit', event => {
+  event.preventDefault();
+  requestDeliveryCode(document.getElementById('reset-phone').value.trim(), 'password-reset/request-otp', 'reset-phone-error', 'reset-otp', 'reset-resend');
+});
+
+document.getElementById('delivery-reset-otp-form').addEventListener('submit', async event => {
+  event.preventDefault(); clearFormError('reset-otp-error');
+  try {
+    const result = await postDelivery('password-reset/verify-otp', { phone: deliveryAuth.resetPhone, code: document.getElementById('reset-code').value });
+    deliveryAuth.resetToken = result.verification_token;
+    showAuthPanel('reset-password');
+  } catch (err) { setFormError('reset-otp-error', err.message); }
+});
+
+document.getElementById('delivery-reset-password-form').addEventListener('submit', async event => {
+  event.preventDefault(); clearFormError('reset-password-error');
+  const password = document.getElementById('reset-password').value;
+  const confirm_password = document.getElementById('reset-confirm-password').value;
+  try {
+    await postDelivery('password-reset/complete', { phone: deliveryAuth.resetPhone, verification_token: deliveryAuth.resetToken, password, confirm_password });
+    document.getElementById('delivery-phone').value = deliveryAuth.resetPhone;
+    document.getElementById('delivery-password').value = '';
+    deliveryAuth.resetToken = '';
+    showAuthPanel('login'); showDeliveryNotice('Password updated. Sign in with your new password.');
+  } catch (err) { setFormError('reset-password-error', err.message); }
+});
 
 async function loadOrders() {
   const list = document.getElementById('delivery-orders');
@@ -111,7 +225,7 @@ async function login(event) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        name: document.getElementById('delivery-name').value.trim(),
+        phone: document.getElementById('delivery-phone').value.trim(),
         password: document.getElementById('delivery-password').value,
       }),
     });
@@ -154,10 +268,26 @@ async function markDelivered(orderId, isCod) {
 // ───────────────────────── event delegation ─────────────────────────
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-action]');
-  if (!el) return;
-  const id = parseInt(el.dataset.id, 10);
-  if (el.dataset.action === 'mark-delivered') markDelivered(id, el.dataset.cod === 'true');
-  if (el.dataset.action === 'delivery-logout') logout();
+  if (el) {
+    const id = parseInt(el.dataset.id, 10);
+    if (el.dataset.action === 'mark-delivered') markDelivered(id, el.dataset.cod === 'true');
+    if (el.dataset.action === 'delivery-logout') logout();
+    if (el.dataset.action === 'resend-registration') requestDeliveryCode(deliveryAuth.registerPhone, 'register/request-otp', 'register-otp-error', 'register-otp', 'register-resend');
+    if (el.dataset.action === 'resend-reset') requestDeliveryCode(deliveryAuth.resetPhone, 'password-reset/request-otp', 'reset-otp-error', 'reset-otp', 'reset-resend');
+  }
+  const flow = e.target.closest('[data-flow]')?.dataset.flow;
+  if (flow) {
+    if (flow === 'register-phone') document.getElementById('register-phone').value = document.getElementById('delivery-phone').value;
+    if (flow === 'reset-phone') document.getElementById('reset-phone').value = document.getElementById('delivery-phone').value;
+    showAuthPanel(flow);
+  }
+  const toggle = e.target.closest('[data-password-toggle]');
+  if (toggle) {
+    const input = document.getElementById(toggle.dataset.passwordToggle);
+    input.type = input.type === 'password' ? 'text' : 'password';
+    toggle.textContent = input.type === 'password' ? 'Show' : 'Hide';
+    toggle.setAttribute('aria-label', input.type === 'password' ? 'Show password' : 'Hide password');
+  }
 });
 document.getElementById('delivery-login-form').addEventListener('submit', login);
 

@@ -109,14 +109,21 @@
           </select>
         </div>
       </div>
-      <div class="table-card">
+      <div class="table-card orders-table-card">
         <div class="tc-head"><div class="tc-title">Orders</div></div>
-        <table class="table">
+        <div class="orders-table-scroll">
+        <table class="table orders-table">
+          <colgroup>
+            <col class="orders-col-id"><col class="orders-col-customer">
+            <col class="orders-col-items"><col class="orders-col-total">
+            <col class="orders-col-channel"><col class="orders-col-status">
+          </colgroup>
           <thead><tr><th>Order ID</th><th>Customer</th><th>Items</th><th>Total</th><th>Channel</th><th>Status</th></tr></thead>
           <tbody id="orders-body">
             <tr><td colspan="6" style="text-align:center;color:var(--muted);padding:24px">Loading…</td></tr>
           </tbody>
         </table>
+        </div>
       </div>
     </div>{% endif %}
 
@@ -332,7 +339,7 @@
     <input type="hidden" id="dp-id"/>
     <div class="form-group"><label class="form-label">Name</label><input class="form-input" id="dp-name" placeholder="e.g. Suresh"/></div>
     <div class="form-group"><label class="form-label">Phone</label><input class="form-input" id="dp-phone" placeholder="10-digit mobile number"/></div>
-    <div class="form-group"><label class="form-label" for="dp-password">Password (at least 12 characters; leave blank to keep current password)</label><input class="form-input" id="dp-password" type="password" minlength="12" autocomplete="new-password"/></div>
+    <p class="form-hint">Delivery partners set their own password after verifying this phone number by SMS.</p>
     <div class="modal-footer">
       <button class="btn-sm btn-outline" data-action="hide-delivery-modal">Cancel</button>
       <button class="btn-sm btn-primary" data-action="submit-delivery-person">Save</button>

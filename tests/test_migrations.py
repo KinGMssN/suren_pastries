@@ -29,12 +29,14 @@ def test_versioned_migrations_create_schema_and_are_idempotent(app):
             "add_payment_webhook_event_deduplication",
             "add_per_user_admin_totp_secret",
             "remove_admin_totp_secret",
+            "add_delivery_partner_authentication",
         ]
         assert upgrade() == []
         versions = db.session.execute(
             text("SELECT version FROM schema_migrations ORDER BY version")
         ).scalars().all()
-        assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+        assert {"delivery_auth_challenges"} <= set(inspect(db.engine).get_table_names())
         assert "totp_secret_encrypted" not in {
             column["name"] for column in inspect(db.engine).get_columns("admin_users")
         }
@@ -100,6 +102,7 @@ def test_column_migration_upgrades_legacy_tables(app):
             "add_payment_webhook_event_deduplication",
             "add_per_user_admin_totp_secret",
             "remove_admin_totp_secret",
+            "add_delivery_partner_authentication",
         ]
         inspector = inspect(db.engine)
         expected = {
@@ -110,7 +113,7 @@ def test_column_migration_upgrades_legacy_tables(app):
                 "session_version",
             },
             "customers": {"otp_hash", "otp_expires_at", "otp_attempts", "password_hash"},
-            "delivery_people": {"password_hash"},
+            "delivery_people": {"phone", "password_hash", "phone_verified", "session_version"},
             "orders": {"idempotency_key"},
             "menu_items": {"stock_quantity"},
         }

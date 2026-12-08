@@ -36,6 +36,7 @@ from app.models import (
     Coupon,
     Customer,
     CustomerAddress,
+    DeliveryAuthChallenge,
     DashboardExportLog,
     DeliveryPerson,
     DeletedRecord,
@@ -109,7 +110,7 @@ def _verify_captcha(payload, expected_action):
     return None
 
 
-def _send_password_reset_sms(phone, code):
+def _send_sms_message(phone, message):
     account_sid = current_app.config.get("PASSWORD_RESET_SMS_ACCOUNT_SID", "")
     auth_token = current_app.config.get("PASSWORD_RESET_SMS_AUTH_TOKEN", "")
     from_number = current_app.config.get("PASSWORD_RESET_SMS_FROM", "")
@@ -119,7 +120,7 @@ def _send_password_reset_sms(phone, code):
     body = urlencode({
         "To": "+91" + phone,
         "From": from_number,
-        "Body": f"Your Suren Pastries password reset code is {code}. It expires in 10 minutes.",
+        "Body": message,
     }).encode("ascii")
     credentials = base64.b64encode(f"{account_sid}:{auth_token}".encode("ascii")).decode("ascii")
     send_request = Request(
@@ -137,6 +138,45 @@ def _send_password_reset_sms(phone, code):
     except Exception as exc:
         current_app.logger.warning("Password reset SMS delivery failed (%s)", type(exc).__name__)
         return False
+
+
+def _send_password_reset_sms(phone, code):
+    return _send_sms_message(
+        phone, f"Your Suren Pastries password reset code is {code}. It expires in 10 minutes."
+    )
+
+
+def _send_delivery_otp_sms(phone, code, purpose):
+    action = "registration" if purpose == "register" else "password reset"
+    return _send_sms_message(
+        phone,
+        f"Your Suren Pastries delivery {action} code is {code}. It expires in 5 minutes.",
+    )
+
+
+def _normalize_delivery_phone(value):
+    if not isinstance(value, str):
+        return None
+    phone = _normalize_phone(value)
+    if len(phone) == 12 and phone.startswith("91"):
+        phone = phone[2:]
+    elif len(phone) == 11 and phone.startswith("0"):
+        phone = phone[1:]
+    return phone if len(phone) == 10 else None
+
+
+def _find_delivery_person(phone):
+    return next(iter(_delivery_people_for_phone(phone)), None)
+
+
+def _delivery_people_for_phone(phone, *, active_only=False):
+    # Normalize legacy roster entries in Python because older admin screens
+    # accepted formatted phone numbers.
+    return [
+        person for person in DeliveryPerson.query.all()
+        if _normalize_delivery_phone(person.phone or "") == phone
+        and (not active_only or person.active)
+    ]
 
 
 class RazorpayGatewayError(Exception):
@@ -621,8 +661,12 @@ def delivery_access_required(view):
 
         person_id = session.get("delivery_person_id")
         person = DeliveryPerson.query.filter_by(id=person_id, active=True).first() if person_id else None
-        if not person:
+        if (
+            not person
+            or session.get("delivery_session_version", 0) != (person.session_version or 0)
+        ):
             session.pop("delivery_person_id", None)
+            session.pop("delivery_session_version", None)
             return error("Delivery staff login required.", 401)
         g.delivery_admin = False
         g.delivery_person = person
@@ -2802,20 +2846,18 @@ def admin_delivery_people():
 
     payload = request.get_json(silent=True) or {}
     name = (payload.get("name") or "").strip()
-    if not name:
-        return error("Name is required.")
+    phone = _normalize_delivery_phone(payload.get("phone"))
+    if not name or not phone:
+        return error("Name and a valid 10-digit phone number are required.")
     if DeliveryPerson.query.filter(db.func.lower(DeliveryPerson.name) == name.lower()).first():
         return error("A delivery person with that name already exists.")
-
+    if _find_delivery_person(phone):
+        return error("A delivery person with that phone number already exists.", 409)
     person = DeliveryPerson(
         name=name,
-        phone=(payload.get("phone") or "").strip(),
-        active=True,
+        phone=phone,
+        active=False,
     )
-    password = payload.get("password") or ""
-    if not isinstance(password, str) or len(password) < 12:
-        return error("A delivery password of at least 12 characters is required.")
-    person.set_password(password)
     db.session.add(person)
     db.session.commit()
     return jsonify({"ok": True, "person": person.to_dict()}), 201
@@ -2834,6 +2876,8 @@ def admin_delivery_person_detail(person_id):
         return jsonify({"ok": True})
 
     payload = request.get_json(silent=True) or {}
+    if "password" in payload:
+        return error("Delivery partners must set passwords through phone verification.")
     if "name" in payload:
         name = payload["name"].strip()
         duplicate = DeliveryPerson.query.filter(
@@ -2844,11 +2888,18 @@ def admin_delivery_person_detail(person_id):
             return error("A unique delivery person name is required.")
         person.name = name
     if "phone" in payload:
-        person.phone = payload["phone"].strip()
-    if "password" in payload and payload["password"]:
-        if not isinstance(payload["password"], str) or len(payload["password"]) < 12:
-            return error("A delivery password must be at least 12 characters.")
-        person.set_password(payload["password"])
+        phone = _normalize_delivery_phone(payload["phone"])
+        if not phone:
+            return error("Enter a valid 10-digit phone number.")
+        if person.password_hash and _normalize_delivery_phone(person.phone or "") and phone != _normalize_delivery_phone(person.phone or ""):
+            return error("A registered delivery partner must verify a new phone number before changing it.")
+        duplicate = _find_delivery_person(phone)
+        if duplicate and duplicate.id != person.id:
+            return error("A delivery person with that phone number already exists.", 409)
+        previous_phone = _normalize_delivery_phone(person.phone or "")
+        person.phone = phone
+        if phone != previous_phone:
+            person.phone_verified = False
 
     db.session.commit()
     return jsonify({"ok": True, "person": person.to_dict()})
@@ -2859,26 +2910,259 @@ def admin_delivery_person_detail(person_id):
 @super_admin_required
 def admin_toggle_delivery_person(person_id):
     person = DeliveryPerson.query.get_or_404(person_id)
+    if not person.active and not person.password_hash:
+        return error("This delivery partner must complete phone verification and registration before activation.", 409)
     person.active = not person.active
+    person.session_version = (person.session_version or 0) + 1
     db.session.commit()
     return jsonify({"ok": True, "active": person.active})
 
 
 # ═════════════════════════════ DELIVERY PORTAL ══════════════════════════════
 
+DELIVERY_OTP_TTL = timedelta(minutes=5)
+DELIVERY_OTP_RESEND_SECONDS = 60
+DELIVERY_OTP_MAX_REQUESTS_PER_HOUR = 5
+DELIVERY_OTP_MAX_ATTEMPTS = 5
+DELIVERY_VERIFICATION_TTL = timedelta(minutes=10)
+
+
+def _request_delivery_otp(phone, purpose):
+    now = datetime.utcnow()
+    challenge = DeliveryAuthChallenge.query.filter_by(
+        phone=phone, purpose=purpose
+    ).with_for_update().first()
+    if challenge and challenge.sent_at:
+        if (now - challenge.sent_at).total_seconds() < DELIVERY_OTP_RESEND_SECONDS:
+            return error("Please wait before requesting another code.", 429)
+    if challenge is None:
+        challenge = DeliveryAuthChallenge(phone=phone, purpose=purpose)
+        db.session.add(challenge)
+        challenge.window_started_at = now
+        challenge.request_count = 0
+    elif not challenge.window_started_at or now - challenge.window_started_at >= timedelta(hours=1):
+        challenge.window_started_at = now
+        challenge.request_count = 0
+    if challenge.request_count >= DELIVERY_OTP_MAX_REQUESTS_PER_HOUR:
+        return error("Too many code requests. Try again later.", 429)
+
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    challenge.otp_hash = generate_password_hash(code)
+    challenge.expires_at = now + DELIVERY_OTP_TTL
+    challenge.attempts = 0
+    challenge.sent_at = now
+    challenge.request_count = (challenge.request_count or 0) + 1
+    challenge.verification_token_hash = None
+    challenge.token_expires_at = None
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return error("A verification request is already in progress. Please try again.", 429)
+    if not _send_delivery_otp_sms(phone, code, purpose):
+        challenge = DeliveryAuthChallenge.query.filter_by(phone=phone, purpose=purpose).first()
+        if challenge:
+            challenge.otp_hash = None
+            challenge.expires_at = None
+            challenge.verification_token_hash = None
+            challenge.token_expires_at = None
+            db.session.commit()
+        return error("We could not deliver a text message right now. Please try again later.", 503)
+    message = "Verification code sent." if purpose == "register" else "If an account exists, a code will be sent."
+    return jsonify({"ok": True, "message": message, "resend_after": DELIVERY_OTP_RESEND_SECONDS})
+
+
+def _verify_delivery_otp(phone, purpose, code):
+    now = datetime.utcnow()
+    challenge = DeliveryAuthChallenge.query.filter_by(
+        phone=phone, purpose=purpose
+    ).with_for_update().first()
+    if (
+        not challenge or not challenge.otp_hash or not challenge.expires_at
+        or challenge.expires_at < now or challenge.attempts >= DELIVERY_OTP_MAX_ATTEMPTS
+    ):
+        if challenge:
+            challenge.otp_hash = None
+            challenge.expires_at = None
+            db.session.commit()
+        return error("The verification code is invalid or expired.", 400)
+    if not check_password_hash(challenge.otp_hash, code):
+        challenge.attempts += 1
+        if challenge.attempts >= DELIVERY_OTP_MAX_ATTEMPTS:
+            challenge.otp_hash = None
+            challenge.expires_at = None
+        db.session.commit()
+        return error("The verification code is invalid or expired.", 400)
+    token = secrets.token_urlsafe(32)
+    challenge.otp_hash = None
+    challenge.expires_at = None
+    challenge.attempts = 0
+    challenge.verification_token_hash = generate_password_hash(token)
+    challenge.token_expires_at = now + DELIVERY_VERIFICATION_TTL
+    db.session.commit()
+    return jsonify({"ok": True, "verification_token": token})
+
+
+def _valid_delivery_password(payload):
+    password = payload.get("password")
+    confirmation = payload.get("confirm_password")
+    if not isinstance(password, str) or not isinstance(confirmation, str):
+        return None, error("Password and confirmation are required.")
+    if not 6 <= len(password) <= 8:
+        return None, error("Password must be 6 to 8 characters long.")
+    if password != confirmation:
+        return None, error("Passwords do not match.")
+    return password, None
+
+
+def _consume_delivery_verification(phone, purpose, token):
+    challenge = DeliveryAuthChallenge.query.filter_by(
+        phone=phone, purpose=purpose
+    ).with_for_update().first()
+    if (
+        not challenge or not isinstance(token, str) or not token
+        or not challenge.verification_token_hash or not challenge.token_expires_at
+        or challenge.token_expires_at < datetime.utcnow()
+        or not check_password_hash(challenge.verification_token_hash, token)
+    ):
+        return None
+    return challenge
+
+
+@api_bp.route("/delivery/register/request-otp", methods=["POST"])
+@limiter.limit("10 per hour")
+def delivery_registration_request_otp():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return error("Invalid registration request.")
+    phone = _normalize_delivery_phone(payload.get("phone"))
+    if not phone:
+        return error("Enter a valid 10-digit phone number.")
+    person = _find_delivery_person(phone)
+    if person and person.password_hash:
+        return error("A delivery account already exists for this phone number.", 409)
+    return _request_delivery_otp(phone, "register")
+
+
+@api_bp.route("/delivery/register/verify-otp", methods=["POST"])
+@limiter.limit("10 per 15 minutes")
+def delivery_registration_verify_otp():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return error("Invalid verification request.")
+    phone, code = _normalize_delivery_phone(payload.get("phone")), payload.get("code")
+    if not phone or not isinstance(code, str) or not re.fullmatch(r"\d{6}", code):
+        return error("Enter a valid phone number and six-digit code.")
+    return _verify_delivery_otp(phone, "register", code)
+
+
+@api_bp.route("/delivery/register/complete", methods=["POST"])
+@limiter.limit("5 per 15 minutes")
+def delivery_registration_complete():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return error("Invalid registration request.")
+    phone = _normalize_delivery_phone(payload.get("phone"))
+    password, password_error = _valid_delivery_password(payload)
+    if not phone:
+        return error("Enter a valid 10-digit phone number.")
+    if password_error:
+        return password_error
+    challenge = _consume_delivery_verification(phone, "register", payload.get("verification_token"))
+    if not challenge:
+        return error("Verify your phone number again before creating the account.", 400)
+    person = _find_delivery_person(phone)
+    if person and person.password_hash:
+        return error("A delivery account already exists for this phone number.", 409)
+    if person is None:
+        person = DeliveryPerson(name=f"Delivery Partner {phone[-4:]}", phone=phone, active=True)
+        db.session.add(person)
+    person.phone = phone
+    person.active = True
+    person.phone_verified = True
+    person.set_password(password)
+    challenge.verification_token_hash = None
+    challenge.token_expires_at = None
+    db.session.commit()
+    return jsonify({"ok": True, "message": "Account created. You can now sign in."}), 201
+
+
+@api_bp.route("/delivery/password-reset/request-otp", methods=["POST"])
+@limiter.limit("10 per hour")
+def delivery_password_reset_request_otp():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return error("Invalid password reset request.")
+    phone = _normalize_delivery_phone(payload.get("phone"))
+    if not phone:
+        return error("Enter a valid 10-digit phone number.")
+    person = _find_delivery_person(phone)
+    if not person or not person.active or not person.password_hash:
+        return jsonify({"ok": True, "message": "If an account exists, a code will be sent.", "resend_after": DELIVERY_OTP_RESEND_SECONDS})
+    return _request_delivery_otp(phone, "reset")
+
+
+@api_bp.route("/delivery/password-reset/verify-otp", methods=["POST"])
+@limiter.limit("10 per 15 minutes")
+def delivery_password_reset_verify_otp():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return error("Invalid verification request.")
+    phone, code = _normalize_delivery_phone(payload.get("phone")), payload.get("code")
+    if not phone or not isinstance(code, str) or not re.fullmatch(r"\d{6}", code):
+        return error("Enter a valid phone number and six-digit code.")
+    person = _find_delivery_person(phone)
+    if not person or not person.active or not person.password_hash:
+        return error("The verification code is invalid or expired.", 400)
+    return _verify_delivery_otp(phone, "reset", code)
+
+
+@api_bp.route("/delivery/password-reset/complete", methods=["POST"])
+@limiter.limit("5 per 15 minutes")
+def delivery_password_reset_complete():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return error("Invalid password reset request.")
+    phone = _normalize_delivery_phone(payload.get("phone"))
+    password, password_error = _valid_delivery_password(payload)
+    if not phone:
+        return error("Enter a valid 10-digit phone number.")
+    if password_error:
+        return password_error
+    challenge = _consume_delivery_verification(phone, "reset", payload.get("verification_token"))
+    person = _find_delivery_person(phone)
+    if not challenge or not person or not person.active or not person.password_hash:
+        return error("Verify your phone number again before resetting the password.", 400)
+    person.set_password(password)
+    person.phone_verified = True
+    person.session_version = (person.session_version or 0) + 1
+    challenge.verification_token_hash = None
+    challenge.token_expires_at = None
+    db.session.commit()
+    if session.get("delivery_person_id") == person.id:
+        session.clear()
+    return jsonify({"ok": True, "message": "Password updated. Please sign in."})
+
+
 @api_bp.route("/delivery/login", methods=["POST"])
 @limiter.limit("5 per minute")
 def delivery_login():
-    payload = request.get_json(silent=True) or {}
-    name = (payload.get("name") or "").strip()
-    password = payload.get("password") or ""
-    person = DeliveryPerson.query.filter_by(name=name, active=True).first()
-    if not person or not person.check_password(password):
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return error("Invalid delivery login.")
+    phone = _normalize_delivery_phone(payload.get("phone"))
+    password = payload.get("password")
+    if not phone or not isinstance(password, str) or not password:
+        return error("Enter your registered phone number and password.")
+    people = _delivery_people_for_phone(phone, active_only=True)
+    person = next((candidate for candidate in people if candidate.check_password(password)), None)
+    if not person:
         return error("Invalid delivery login.", 401)
 
     session.clear()
     session.permanent = True
     session["delivery_person_id"] = person.id
+    session["delivery_session_version"] = person.session_version or 0
     return jsonify({"ok": True, "name": person.name})
 
 
