@@ -1,4 +1,4 @@
-"""Copy public static assets to content-hashed names and write their manifest."""
+"""Copy app static assets to content-hashed names and write their manifest."""
 
 import hashlib
 import json
@@ -6,17 +6,17 @@ from pathlib import Path
 import re
 
 
-STATIC_ROOT = Path(__file__).resolve().parents[1] / "public" / "static"
-MANIFEST = STATIC_ROOT / "manifest.json"
+STATIC_ROOT = Path(__file__).resolve().parents[1] / "app" / "static"
 
 
 def build(static_root=STATIC_ROOT):
     static_root = Path(static_root)
+    manifest_path = static_root / "manifest.json"
     manifest = {}
     for source in sorted(static_root.rglob("*")):
         if (
             not source.is_file()
-            or source == static_root / "manifest.json"
+            or source == manifest_path
             or re.search(r"\.[a-f0-9]{16}\.[^.]+$", source.name)
         ):
             continue
@@ -26,7 +26,7 @@ def build(static_root=STATIC_ROOT):
         target = source.with_name(hashed_name)
         target.write_bytes(source.read_bytes())
         manifest[relative] = target.relative_to(static_root).as_posix()
-    MANIFEST.write_text(
+    manifest_path.write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
     return manifest
@@ -34,4 +34,4 @@ def build(static_root=STATIC_ROOT):
 
 if __name__ == "__main__":
     result = build()
-    print(f"Built {len(result)} hashed static assets; wrote {MANIFEST}")
+    print(f"Built {len(result)} hashed static assets; wrote {STATIC_ROOT / 'manifest.json'}")

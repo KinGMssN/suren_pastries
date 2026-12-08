@@ -29,7 +29,7 @@ app/
     api.py                 customer, checkout, admin, delivery, payment APIs
     admin.py               admin login/dashboard pages
   templates/               Jinja pages
-public/static/             CSS, JavaScript, image assets
+app/static/                CSS, JavaScript, image assets
 migrations/runner.py       custom versioned schema runner
 scripts/                   seed/build/migration scripts and load test
 tests/                     pytest suite
@@ -100,7 +100,7 @@ Orders and order items should grow fastest with sales. `AuditLog` grows with aut
 | Vercel Blob | `IMAGE_STORAGE`, `VERCEL_BLOB_READ_WRITE_TOKEN` or Vercel OIDC; [app/storage.py:50](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/storage.py:50) | Blob storage and transfer/egress under the applicable plan |
 | Redis | `REDIS_URL`; rate limits and public menu cache ([app/shared_cache.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/shared_cache.py), [app/extensions.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/extensions.py)) | Managed Redis instance/usage; no Redis provider or plan is specified in this repo |
 
-There is no email provider, push service, WhatsApp API, map/geocoding API, or analytics SDK. WhatsApp and social links are browser links; delivery JavaScript links to Google Maps using an address query, not a Maps API ([public/static/js/delivery.js:72](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/public/static/js/delivery.js:72)). Razorpay and Twilio use direct HTTPS requests; Turnstile verification is also an outbound HTTPS request. Exact current service prices are **UNKNOWN from code**.
+There is no email provider, push service, WhatsApp API, map/geocoding API, or analytics SDK. WhatsApp and social links are browser links; delivery JavaScript links to Google Maps using an address query, not a Maps API ([app/static/js/delivery.js:72](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/static/js/delivery.js:72)). Razorpay and Twilio use direct HTTPS requests; Turnstile verification is also an outbound HTTPS request. Exact current service prices are **UNKNOWN from code**.
 
 ## 6. FILES, UPLOADS, AND STATIC ASSETS
 
@@ -108,11 +108,11 @@ Uploads are converted to WebP and stored either on local disk or Vercel Blob ([a
 
 Image inputs are validated and resized to at most 1,600 × 1,600; route validation limits admin images and cake references to 2 MB. Checkout rejects request bodies over 3 MB. There is no global `MAX_CONTENT_LENGTH` setting. Generated XLSX files are held in memory; logs go to a stream handler, not a local log file. The SQLite fallback writes to local disk when used; the ignored `instance/local.db` in the workspace is not tracked, and the configured fallback points to `local.db` beside `config.py`.
 
-Templates are server-rendered Jinja with vanilla JS/CSS; no React/Vue frontend or npm/Tailwind/webpack/Vite build step is present. Static files are served from `public/static` with fingerprinted URLs and long cache headers ([app/__init__.py:99](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/__init__.py:99)). Static assets total about **259 KB**; the visible hero WebP is about **19 KB**.
+Templates are server-rendered Jinja with vanilla JS/CSS; no React/Vue frontend or npm/Tailwind/webpack/Vite build step is present. Static files are served from `app/static` with fingerprinted URLs and long cache headers ([app/__init__.py:99](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/__init__.py:99)). Static assets total about **259 KB**; the visible hero WebP is about **19 KB**.
 
 ## 7. REAL-TIME AND BACKGROUND WORK
 
-There are no WebSockets, SSE, Flask-SocketIO, Celery, RQ, APScheduler, or app-started worker threads. Tracking polls every 8 seconds ([public/static/js/track.js:21](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/public/static/js/track.js:21)); the delivery portal refreshes every 20 seconds ([public/static/js/delivery.js:169](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/public/static/js/delivery.js:169)). These repeated requests can become a traffic/cost multiplier with many concurrent users.
+There are no WebSockets, SSE, Flask-SocketIO, Celery, RQ, APScheduler, or app-started worker threads. Tracking polls every 8 seconds ([app/static/js/track.js:21](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/static/js/track.js:21)); the delivery portal refreshes every 20 seconds ([app/static/js/delivery.js:169](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/static/js/delivery.js:169)). These repeated requests can become a traffic/cost multiplier with many concurrent users.
 
 Payment reconciliation is exposed both as a Flask CLI command and a protected HTTP route ([app/__init__.py:242](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/__init__.py:242), [app/blueprints/api.py:1543](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/blueprints/api.py:1543)). **Schedule mismatch:** `vercel.json` runs it at `0 2 * * *` (daily), while the README says every five minutes ([vercel.json:5](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/vercel.json:5), [README.md](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/README.md)). Confirm/fix the intended cadence before relying on reconciliation.
 
@@ -161,7 +161,7 @@ The app loads `.env` from the project root. `.env` is ignored by Git; `.env.exam
 
 ## 9. PACKAGING AND DEPLOYMENT READINESS
 
-- [vercel.json](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/vercel.json) defines the WSGI function, Mumbai region `bom1`, 1 GB memory, 30-second duration, static cache headers, and the daily reconciliation cron.
+- [vercel.json](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/vercel.json) defines the WSGI function, Mumbai region `bom1`, 1 GB memory, 30-second duration, a rewrite sending `/static/*` requests to Flask, static cache headers, and the daily reconciliation cron.
 - [docker-compose.yml](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/docker-compose.yml) launches PostgreSQL 16 only, bound to loopback with a named data volume; it does not build/run the Flask app.
 - A GitHub Actions workflow runs SQLite-marked tests, dependency audit, Ruff checks, and PostgreSQL-marked tests against PostgreSQL 16 ([.github/workflows/ci.yml](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/.github/workflows/ci.yml)).
 - No Dockerfile, Procfile, Render/Fly/Railway config, or other app-server config was found.
