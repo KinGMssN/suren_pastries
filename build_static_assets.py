@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 
-STATIC_ROOT = Path(__file__).resolve().parents[1] / "app" / "static"
+STATIC_ROOT = Path(__file__).resolve().parent / "app" / "static"
 
 
 def build(static_root=STATIC_ROOT):
@@ -21,10 +21,11 @@ def build(static_root=STATIC_ROOT):
         ):
             continue
         relative = source.relative_to(static_root).as_posix()
-        digest = hashlib.sha256(source.read_bytes()).hexdigest()[:16]
+        data = source.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()[:16]
         hashed_name = f"{source.stem}.{digest}{source.suffix}"
         target = source.with_name(hashed_name)
-        target.write_bytes(source.read_bytes())
+        target.write_bytes(data)
         manifest[relative] = target.relative_to(static_root).as_posix()
     manifest_path.write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"

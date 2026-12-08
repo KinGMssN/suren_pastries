@@ -47,7 +47,7 @@ def test_vercel_deployment_uses_wsgi_and_publishes_static_assets():
 
 def test_all_static_assets_resolve_with_and_without_fingerprints(app, client):
     subprocess.run(
-        [sys.executable, "scripts/build_static_assets.py"],
+        [sys.executable, "build_static_assets.py"],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -85,7 +85,7 @@ def test_all_static_assets_resolve_with_and_without_fingerprints(app, client):
 
 def test_all_rendered_static_urls_resolve_to_files(client):
     result = subprocess.run(
-        [sys.executable, "scripts/build_static_assets.py"],
+        [sys.executable, "build_static_assets.py"],
         cwd=ROOT,
         capture_output=True,
         text=True,

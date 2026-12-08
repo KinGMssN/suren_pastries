@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "python scripts/build_static_assets.py",
+  "buildCommand": "python build_static_assets.py",
   "regions": ["bom1"],
   "crons": [
     { "path": "/api/cron/reconcile-payments", "schedule": "0 2 * * *" }
