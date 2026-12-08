@@ -5,13 +5,12 @@ import logging
 import os
 import re
 import secrets
-import click
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from threading import RLock
 from time import monotonic, perf_counter
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 
 from flask import Flask, g, request, send_from_directory, session
 from flask_cors import CORS
@@ -291,23 +290,6 @@ def create_app(config_class=Config):
             else:
                 db.session.rollback()
         print(f"Reconciled {updated} paid order(s) out of {len(order_ids)} awaiting payment.")
-
-    @app.cli.command("admin-enroll-totp")
-    @click.argument("username")
-    def admin_enroll_totp_command(username):
-        """Enroll an admin account and print its one-time authenticator setup URI."""
-        from app.auth import encrypt_totp_secret
-        from app.models import AdminUser
-        user = AdminUser.query.filter_by(username=username).first()
-        if not user:
-            raise click.ClickException("Admin account was not found.")
-        secret = base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
-        user.totp_secret_encrypted = encrypt_totp_secret(secret, app.config["SECRET_KEY"])
-        db.session.commit()
-        account = quote(username)
-        issuer = quote("Suren Pastries")
-        click.echo(f"Authenticator secret for {username}: {secret}")
-        click.echo(f"otpauth://totp/{issuer}:{account}?secret={secret}&issuer={issuer}&digits=6&period=30")
 
     for rule in app.url_map.iter_rules():
         if not rule.endpoint.startswith("api."):

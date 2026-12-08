@@ -27,7 +27,6 @@ from app.extensions import csrf, db, limiter
 from app.menu_data import MENU_DATA
 from app.storage import store_image_data_uri
 from app.shared_cache import get_menu_cache, set_menu_cache
-from app.auth import decrypt_totp_secret, encrypt_totp_secret, verify_totp
 from app.permissions import menu_access_required, super_admin_required
 from app.models import (
     AdminUser,
@@ -724,17 +723,11 @@ def auth_login():
     payload = request.get_json(silent=True) or {}
     username = (payload.get("username") or "").strip()
     password = payload.get("password") or ""
-    otp_code = str(payload.get("otp_code") or "").strip()
 
     user = AdminUser.query.filter_by(username=username).first()
     if user and user.locked_until and user.locked_until > datetime.utcnow():
         return error("This account is temporarily locked. Try again later.", 423)
-    totp_secret = decrypt_totp_secret(user.totp_secret_encrypted, current_app.config["SECRET_KEY"]) if user else None
-    legacy_totp_secret = current_app.config.get("ADMIN_TOTP_SECRET")
-    if not totp_secret:
-        totp_secret = legacy_totp_secret
-    totp_required = current_app.config.get("IS_PRODUCTION", False) or bool(totp_secret)
-    if not user or not user.check_password(password) or (totp_required and not verify_totp(totp_secret, otp_code)):
+    if not user or not user.check_password(password):
         if user:
             user.failed_login_attempts = (user.failed_login_attempts or 0) + 1
             if user.failed_login_attempts >= current_app.config["ADMIN_MAX_LOGIN_FAILURES"]:
@@ -745,8 +738,6 @@ def auth_login():
 
     user.failed_login_attempts = 0
     user.locked_until = None
-    if not user.totp_secret_encrypted and legacy_totp_secret:
-        user.totp_secret_encrypted = encrypt_totp_secret(legacy_totp_secret, current_app.config["SECRET_KEY"])
     user.invalidate_sessions()
     db.session.commit()
     login_user(user)

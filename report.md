@@ -49,7 +49,7 @@ Excluding `.venv`, Git metadata, and Python cache directories:
 suren_pastries-main/
 ├── app/
 │   ├── __init__.py          Flask application factory and global middleware
-│   ├── auth.py              TOTP second-factor verification
+│   ├── extensions.py        Flask extension instances
 │   ├── extensions.py        Flask extension instances
 │   ├── menu_data.py         Generated menu and team seed data
 │   ├── models.py            SQLAlchemy models
@@ -132,7 +132,7 @@ The application follows a small monolith architecture:
 - Werkzeug password hashing
 - Customer passwords
 - Admin passwords
-- Optional TOTP authentication
+- Username/password admin authentication with rate limits and account lockout
 - Login failure limits and temporary account locking
 - Session invalidation and idle-timeout enforcement
 - Super-admin and menu-admin roles
@@ -348,7 +348,6 @@ The application implements several security controls:
 - Origin and referer validation for state-changing API requests
 - CORS restricted to the configured frontend origin
 - Password hashing with Werkzeug
-- TOTP second-factor support
 - Rate limiting
 - Redis-backed production rate limits
 - Temporary admin account locking
@@ -390,7 +389,6 @@ Environment variables used by the application include:
 - `SUBADMIN_USERNAME`
 - `SUBADMIN_PASSWORD`
 - `ADMIN_RESET_KEY`
-- `ADMIN_TOTP_SECRET`
 - `RAZORPAY_KEY_ID`
 - `RAZORPAY_KEY_SECRET`
 - `POSTGRES_USER`

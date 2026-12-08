@@ -2,8 +2,8 @@ from sqlalchemy import inspect, text
 
 from app import create_app
 from app.extensions import db
-from migrations.runner import _add_sizes_addons_and_order_snapshots, upgrade
-from app.models import Addon, Category, MenuItem, MenuItemSize, Order, OrderItem
+from migrations.runner import _add_sizes_addons_and_order_snapshots, _remove_admin_totp_secret, upgrade
+from app.models import AdminUser, Addon, Category, MenuItem, MenuItemSize, Order, OrderItem
 
 from conftest import TestConfig
 
@@ -28,12 +28,16 @@ def test_versioned_migrations_create_schema_and_are_idempotent(app):
             "add_numeric_money_and_active_order_constraint",
             "add_payment_webhook_event_deduplication",
             "add_per_user_admin_totp_secret",
+            "remove_admin_totp_secret",
         ]
         assert upgrade() == []
         versions = db.session.execute(
             text("SELECT version FROM schema_migrations ORDER BY version")
         ).scalars().all()
-        assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        assert "totp_secret_encrypted" not in {
+            column["name"] for column in inspect(db.engine).get_columns("admin_users")
+        }
         assert "stock_quantity" in {
             column["name"] for column in inspect(db.engine).get_columns("menu_items")
         }
@@ -95,6 +99,7 @@ def test_column_migration_upgrades_legacy_tables(app):
             "add_numeric_money_and_active_order_constraint",
             "add_payment_webhook_event_deduplication",
             "add_per_user_admin_totp_secret",
+            "remove_admin_totp_secret",
         ]
         inspector = inspect(db.engine)
         expected = {
@@ -103,7 +108,6 @@ def test_column_migration_upgrades_legacy_tables(app):
                 "failed_login_attempts",
                 "locked_until",
                 "session_version",
-                "totp_secret_encrypted",
             },
             "customers": {"otp_hash", "otp_expires_at", "otp_attempts", "password_hash"},
             "delivery_people": {"password_hash"},
@@ -113,6 +117,9 @@ def test_column_migration_upgrades_legacy_tables(app):
         for table, columns in expected.items():
             actual = {column["name"] for column in inspector.get_columns(table)}
             assert columns <= actual
+        assert "totp_secret_encrypted" not in {
+            column["name"] for column in inspector.get_columns("admin_users")
+        }
         assert {
             "payment_status",
             "razorpay_order_id",
@@ -128,6 +135,30 @@ def test_column_migration_upgrades_legacy_tables(app):
             and index.get("column_names") == ["idempotency_key"]
             for index in inspector.get_indexes("orders")
         )
+
+
+def test_totp_column_removal_preserves_admin_account_data(app):
+    with app.app_context():
+        admin = AdminUser(username="preserved-admin", role="menu_admin")
+        admin.set_password("a-preserved-password")
+        db.session.add(admin)
+        db.session.commit()
+        with db.engine.begin() as connection:
+            connection.execute(text(
+                'ALTER TABLE "admin_users" ADD COLUMN "totp_secret_encrypted" TEXT NULL'
+            ))
+            connection.execute(text(
+                'UPDATE "admin_users" SET "totp_secret_encrypted" = :secret WHERE username = :username'
+            ), {"secret": "obsolete-encrypted-value", "username": "preserved-admin"})
+            _remove_admin_totp_secret(connection)
+
+        db.session.expire_all()
+        preserved = AdminUser.query.filter_by(username="preserved-admin").one()
+        assert preserved.role == "menu_admin"
+        assert preserved.check_password("a-preserved-password")
+        assert "totp_secret_encrypted" not in {
+            column["name"] for column in inspect(db.engine).get_columns("admin_users")
+        }
 
 
 def test_legacy_variant_migration_preserves_order_foreign_keys_and_builds_options(app):

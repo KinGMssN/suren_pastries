@@ -9,7 +9,7 @@
 7. **RAM:** Vercel is configured for 1,024 MB per function, a reasonable initial floor for comfortable deployment, not a measured benchmark ([vercel.json:10](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/vercel.json:10)).
 8. **Cost:** Exact monthly cost is UNKNOWN without traffic, order volume, provider plans, storage/egress, and region details.
 9. **Top blocker—production setup:** Required production DB, Redis, signing key, and persistent image-storage configuration must be provisioned; startup checks reject several missing settings.
-10. **Top blockers—go-live checks:** Fix the Razorpay `order.paid` amount-validation bypass and enroll the administrator in TOTP; otherwise online-payment integrity or admin access is at risk.
+10. **Top blockers?go-live checks:** Review the Razorpay `order.paid` amount-validation path before enabling online payments.
 
 ## 1. OVERVIEW
 
@@ -21,7 +21,6 @@ Key structure:
 app/
   __init__.py              app factory, middleware, health endpoint
   models.py                SQLAlchemy models
-  auth.py                  TOTP and encrypted TOTP-secret helpers
   storage.py               image validation/conversion and storage backends
   shared_cache.py          Redis menu cache
   blueprints/
@@ -48,14 +47,14 @@ The factory is `create_app()` in [app/__init__.py:55](C:/Users/mrmoh/OneDrive/De
 |---|---|---|
 | Web framework | `Flask==3.0.3`; `Werkzeug==3.0.3`; `Flask-Cors==4.0.1` | Flask app, Werkzeug helpers, configured CORS |
 | Database / ORM | `Flask-SQLAlchemy==3.1.1`; `psycopg[binary]==3.2.10` (Linux only) | SQLAlchemy is provided transitively; PostgreSQL uses psycopg 3 |
-| Auth / security | `Flask-Login==0.6.3`; `Flask-WTF==1.2.1`; `cryptography>=42.0.0,<48.0.0` | Admin/customer sessions, CSRF, TOTP-secret encryption |
+| Auth / security | `Flask-Login==0.6.3`; `Flask-WTF==1.2.1` | Admin/customer sessions and CSRF |
 | Payments | No payment SDK | Razorpay is called directly over HTTPS |
 | Caching / rate limits | `Flask-Limiter[redis]==3.9.2` | Redis extra supports shared rate limits; custom Redis menu cache |
 | Email / SMS | No email/SMS SDK | Twilio SMS is called directly over HTTPS |
 | Files / images / exports | `Pillow>=10.4.0,<13.0.0`; `vercel-blob>=0.5.0,<1.0.0`; `openpyxl==3.1.5` | Image conversion, Vercel Blob uploads, XLSX exports |
 | Other | `python-dotenv==1.0.1`; `email-validator==2.1.1`; `sentry-sdk[flask]==2.20.0` | `.env` loading, optional error reporting; `email-validator` appears unused in application source |
 
-All direct dependencies are pinned exactly or bounded; none is unbounded. The cryptography, Pillow, and Vercel Blob requirements use version ranges rather than exact versions. Pillow and cryptography include native components, and psycopg uses its binary extra on Linux; the requirements do not declare separate OS packages. The dev requirements add pytest, pip-audit, and Ruff ([requirements-dev.txt](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/requirements-dev.txt)).
+All direct dependencies are pinned exactly or bounded; none is unbounded. The Pillow and Vercel Blob requirements use version ranges rather than exact versions. Pillow includes native components, and psycopg uses its binary extra on Linux; the requirements do not declare separate OS packages. The dev requirements add pytest, pip-audit, and Ruff ([requirements-dev.txt](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/requirements-dev.txt)).
 
 **Production start.** The repo is configured for Vercel’s Python function using `wsgi.py`, with a 30-second maximum duration and 1 GB memory ([vercel.json](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/vercel.json)). There is no Gunicorn/Uwsgi/Waitress dependency or `Procfile`; tests explicitly assert Gunicorn and `Procfile` are absent ([tests/test_deployment_config.py:38](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/tests/test_deployment_config.py:38)). `wsgi.py` runs Flask’s development server only when executed directly, with `debug=False` and loopback binding ([wsgi.py:6](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/wsgi.py:6)). The README’s local `flask --app wsgi run` command is also the development server, not a self-hosted production command ([README.md](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/README.md)).
 
@@ -83,7 +82,7 @@ Orders and order items should grow fastest with sales. `AuditLog` grows with aut
 
 ## 4. AUTHENTICATION AND SESSIONS
 
-- **Admin:** Flask-Login with password hashes, failed-login locking, session-version invalidation, and TOTP required in production. Enroll each admin before go-live; without a user TOTP secret or legacy shared secret, production login cannot satisfy its second factor ([app/blueprints/admin.py:42](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/blueprints/admin.py:42)).
+- **Admin:** Flask-Login with password hashes, failed-login locking, session-version invalidation, and username/password authentication.
 - **Customer:** phone plus password; reset codes are sent by optional Twilio SMS. No Supabase Auth or social login is used ([app/blueprints/api.py:882](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/blueprints/api.py:882)).
 - **Delivery:** staff name/password and a session cookie.
 - Flask’s default session is a signed client cookie, not a Redis or database session. Session data includes account IDs/version/activity; a stable shared `SECRET_KEY` is needed across instances. Cookie `SameSite=Lax` and secure-cookie flags are set from production detection ([config.py:100](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py:100)).
@@ -126,7 +125,7 @@ The app loads `.env` from the project root. `.env` is ignored by Git; `.env.exam
 |---|---|---|---|
 | `VERCEL` | Detect Vercel production behavior | Platform-provided; absent elsewhere | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 14–15 |
 | `FLASK_ENV` | Production-mode switch outside Vercel | Optional; production must be set for production behavior | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), line 15 |
-| `SECRET_KEY` | Flask cookie signing and TOTP encryption | Required in production; random ephemeral fallback outside production | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 16–23 |
+| `SECRET_KEY` | Flask cookie signing | Required in production; random ephemeral fallback outside production | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 16–23 |
 | `DATABASE_URL` | SQLAlchemy database connection | Required on Vercel; otherwise SQLite fallback | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 27–44 |
 | `DB_POOL_MODE` | Select `NullPool` or queue pool | Default `null` on Vercel, `queue` otherwise | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 46–53 |
 | `DATABASE_POOLER_MODE` | Psycopg prepared-statement behavior | Default `session`; set `transaction` for transaction pooling | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 47–63 |
@@ -139,7 +138,7 @@ The app loads `.env` from the project root. `.env` is ignored by Git; `.env.exam
 | `FRONTEND_ORIGIN` | CORS/request-origin allowlist | Defaults to local development origin; set for deployment | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), line 82 |
 | `PUBLIC_SITE_URL` | Canonical URLs and sitemap | Optional; empty by default | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), line 83 |
 | `ADMIN_SESSION_IDLE_MINUTES`, `ADMIN_MAX_LOGIN_FAILURES` | Admin idle timeout/lockout | Defaults 30 minutes and 6 failures | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 105–106 |
-| `ADMIN_RESET_KEY`, `ADMIN_TOTP_SECRET` | Legacy admin recovery and shared TOTP | Optional; secrets; per-admin TOTP is preferable | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 107–108 |
+| `ADMIN_RESET_KEY` | Admin password recovery | Optional secret | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 107–108 |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Razorpay API and webhook verification | Optional; online payments/webhooks fail closed when unavailable | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), lines 109–111 |
 | `RAZORPAY_TIMEOUT_SECONDS` | Razorpay HTTP timeout | Default 10 seconds | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), line 112 |
 | `AUTO_ACCEPT_ORDERS` | Auto-accept online orders | Default off | [config.py](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py), line 113 |
@@ -182,7 +181,6 @@ The app loads `.env` from the project root. `.env` is ignored by Git; `.env.exam
 | Severity | Finding |
 |---|---|
 | **BLOCKER** | Razorpay webhook handling accepts `order.paid` for a matched Razorpay order without requiring the expected amount or currency. `payment.captured` does check these; `order.paid` bypasses the check ([app/blueprints/api.py:1523](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/blueprints/api.py:1523)). Require matching amount/currency before marking an order paid before enabling online payments. |
-| **BLOCKER (provisioning)** | Production admin login requires TOTP, but configuration does not require that a TOTP secret has been enrolled. Provision each admin before launch or admin login will fail ([app/blueprints/api.py:736](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/blueprints/api.py:736)). |
 | **BLOCKER (deployment config)** | Production startup requires `SECRET_KEY`, `REDIS_URL`, and non-local image storage; Vercel also requires PostgreSQL `DATABASE_URL`. Verify these settings and persistent Blob access in the actual deployment environment ([config.py:17](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py:17), [config.py:68](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py:68), [config.py:118](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/config.py:118)). |
 | **SHOULD FIX** | The reconciliation cron is daily in `vercel.json`, while documentation says every five minutes. This can leave payment state unreconciled much longer than intended. |
 | **SHOULD FIX** | Password-reset SMS is rate-limited by request source, but there is no visible per-phone send cooldown. Distributed requests could increase SMS cost; add per-account/phone throttling and monitor provider spend ([app/blueprints/api.py:907](C:/Users/mrmoh/OneDrive/Desktop/Websites/suren_pastries-main/app/blueprints/api.py:907)). |

@@ -21,7 +21,6 @@ class AdminUser(UserMixin, db.Model):
     failed_login_attempts = db.Column(db.Integer, nullable=False, default=0)
     locked_until = db.Column(db.DateTime, nullable=True)
     session_version = db.Column(db.Integer, nullable=False, default=0)
-    totp_secret_encrypted = db.Column(db.Text, nullable=True)
 
     @property
     def is_menu_admin(self):

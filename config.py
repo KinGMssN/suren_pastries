@@ -131,7 +131,6 @@ class Config:
     ADMIN_SESSION_IDLE_TIMEOUT = timedelta(minutes=int(os.environ.get("ADMIN_SESSION_IDLE_MINUTES", "30")))
     ADMIN_MAX_LOGIN_FAILURES = int(os.environ.get("ADMIN_MAX_LOGIN_FAILURES", "6"))
     ADMIN_RESET_KEY = os.environ.get("ADMIN_RESET_KEY", "")
-    ADMIN_TOTP_SECRET = os.environ.get("ADMIN_TOTP_SECRET", "")
     RAZORPAY_KEY_ID = os.environ.get("RAZORPAY_KEY_ID", "")
     RAZORPAY_KEY_SECRET = os.environ.get("RAZORPAY_KEY_SECRET", "")
     RAZORPAY_WEBHOOK_SECRET = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "")

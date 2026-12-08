@@ -333,6 +333,14 @@ def _add_admin_totp_secret(connection):
         ))
 
 
+def _remove_admin_totp_secret(connection):
+    columns = {column["name"] for column in inspect(connection).get_columns("admin_users")}
+    if "totp_secret_encrypted" in columns:
+        connection.execute(text(
+            'ALTER TABLE "admin_users" DROP COLUMN "totp_secret_encrypted"'
+        ))
+
+
 _MIGRATIONS = (
     (1, "create_base_schema", _create_base_schema),
     (2, "add_auth_checkout_and_inventory_columns", _add_model_columns),
@@ -344,7 +352,10 @@ _MIGRATIONS = (
     (8, "add_menu_sizes_addons_and_order_snapshots", _add_sizes_addons_and_order_snapshots),
     (9, "add_numeric_money_and_active_order_constraint", _add_concurrency_guarantees),
     (10, "add_payment_webhook_event_deduplication", _add_payment_webhook_events),
+    # Migration 11 is retained for historical upgrades; migration 12 removes
+    # that now-obsolete, nullable field without touching admin or business data.
     (11, "add_per_user_admin_totp_secret", _add_admin_totp_secret),
+    (12, "remove_admin_totp_secret", _remove_admin_totp_secret),
 )
 
 

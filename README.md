@@ -31,7 +31,7 @@ After changing the CSV, run `python scripts/build_menu_data.py`. The seed script
 - `/health` checks database connectivity and Redis when Redis is configured.
 - `SENTRY_DSN` enables Sentry with request data and user details scrubbed. `PERF_LOG=1` enables timing logs and `PERF_SLOW_QUERY_MS` sets the slow-query threshold.
 - Set `IMAGE_STORAGE=vercel-blob` and connect a public Vercel Blob store (the SDK uses the project's OIDC credentials or `VERCEL_BLOB_READ_WRITE_TOKEN`) for production uploads. Local development uses `IMAGE_STORAGE=local` and `IMAGE_STORAGE_DIR`. Before switching an existing deployment, configure storage and run `python scripts/migrate_images.py` to move menu, team, and cake reference images out of database rows.
-- Run `flask --app wsgi admin-enroll-totp ADMIN_USERNAME` once per administrator to enroll a personal authenticator. Existing deployments can temporarily keep `ADMIN_TOTP_SECRET`; successful logins migrate that shared secret into each account's encrypted column.
+- Admins sign in with their username and password. Apply `flask --app wsgi db-upgrade` to remove the obsolete TOTP-secret column from an existing database; this migration preserves admin accounts, password hashes, roles, and business data.
 
 ## Backups and restore
 
