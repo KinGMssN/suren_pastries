@@ -2,7 +2,7 @@ Flask==3.0.3
 Flask-SQLAlchemy==3.1.1
 Flask-Login==0.6.3
 Flask-Cors==6.0.5
-Flask-Limiter[redis]==3.9.2
+Flask-Limiter[redis]==4.1.1
 Flask-WTF==1.2.1
 psycopg[binary]==3.2.10; sys_platform == "linux"
 python-dotenv==1.0.1
