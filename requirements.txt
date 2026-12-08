@@ -6,7 +6,7 @@ Flask-Limiter[redis]==3.9.2
 Flask-WTF==1.2.1
 psycopg[binary]==3.2.10; sys_platform == "linux"
 python-dotenv==1.0.1
-email-validator==2.1.1
+email-validator==2.4.0
 Werkzeug==3.0.3
 openpyxl==3.1.5
 sentry-sdk[flask]==2.20.0
