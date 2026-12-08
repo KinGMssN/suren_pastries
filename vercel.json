@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "regions": ["bom1"],
   "crons": [
-    { "path": "/api/cron/reconcile-payments", "schedule": "*/5 * * * *" }
+    { "path": "/api/cron/reconcile-payments", "schedule": "0 2 * * *" }
   ],
   "functions": {
     "wsgi.py": {
