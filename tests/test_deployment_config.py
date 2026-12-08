@@ -134,3 +134,94 @@ def test_vercel_requires_external_postgresql():
 
     assert result.returncode != 0
     assert "DATABASE_URL must use PostgreSQL on Vercel." in result.stderr
+
+
+def _config_import(database_url):
+    environment = os.environ.copy()
+    for key in ("DATABASE_URL", "VERCEL", "FLASK_ENV", "SECRET_KEY", "REDIS_URL",
+                "IMAGE_STORAGE", "DATABASE_POOLER_MODE", "DB_POOL_MODE"):
+        environment.pop(key, None)
+    environment.update({
+        "VERCEL": "1",
+        "SECRET_KEY": "test-secret-key-with-at-least-32-bytes",
+        "REDIS_URL": "redis://localhost:6379/0",
+        "IMAGE_STORAGE": "vercel-blob",
+    })
+    if database_url is not None:
+        environment["DATABASE_URL"] = database_url
+    return subprocess.run(
+        [sys.executable, "-c", "import config; print(config.Config.SQLALCHEMY_DATABASE_URI); print(config.Config.DATABASE_POOLER_MODE); print(config.Config.SQLALCHEMY_ENGINE_OPTIONS)"],
+        cwd=ROOT, env=environment, capture_output=True, text=True, check=False,
+    )
+
+
+def test_vercel_missing_database_url_has_actionable_error():
+    result = _config_import(None)
+    assert result.returncode != 0
+    assert "DATABASE_URL must be configured in production." in result.stderr
+    assert "Traceback" in result.stderr
+
+
+def test_vercel_rejects_invalid_database_url_without_echoing_it():
+    result = _config_import("not a url with secret")
+    assert result.returncode != 0
+    assert "DATABASE_URL is invalid" in result.stderr
+    assert "secret" not in result.stderr
+
+
+def test_supabase_transaction_pooler_normalizes_url_and_disables_prepare():
+    result = _config_import(
+        "postgres://postgres.projectref:p%40ss%3Aword@aws-0-region.pooler.supabase.com:6543/postgres"
+    )
+    assert result.returncode == 0, result.stderr
+    assert "postgresql+psycopg://postgres.projectref:p%40ss%3Aword@" in result.stdout
+    assert "transaction" in result.stdout
+    assert "'prepare_threshold': None" in result.stdout
+    assert "'poolclass': <class 'sqlalchemy.pool.impl.NullPool'>" in result.stdout
+
+
+def test_vercel_accepts_postgresql_driver_url_and_keeps_null_pool():
+    result = _config_import(
+        "postgresql+psycopg://postgres:encoded%40password@db.example.test:5432/postgres"
+    )
+    assert result.returncode == 0, result.stderr
+    assert "'poolclass': <class 'sqlalchemy.pool.impl.NullPool'>" in result.stdout
+
+
+def test_production_requires_redis_configuration():
+    environment = os.environ.copy()
+    environment.update({
+        "VERCEL": "1",
+        "SECRET_KEY": "test-secret-key-with-at-least-32-bytes",
+        "DATABASE_URL": "postgresql://postgres:pw@db.example.test:5432/postgres",
+        "IMAGE_STORAGE": "vercel-blob",
+    })
+    environment.pop("REDIS_URL", None)
+    result = subprocess.run(
+        [sys.executable, "-c", "import config"], cwd=ROOT, env=environment,
+        capture_output=True, text=True, check=False,
+    )
+    assert result.returncode != 0
+    assert "REDIS_URL must be configured for production rate limiting." in result.stderr
+
+
+def test_public_home_and_menu_report_database_outage_without_traceback(app, client):
+    from sqlalchemy import event
+    from sqlalchemy.exc import OperationalError
+    from app.extensions import db
+
+    engine = db.engine
+
+    def unavailable(_conn, _cursor, statement, parameters, _context, _many):
+        raise OperationalError(statement, parameters, Exception("database unavailable"))
+
+    event.listen(engine, "before_cursor_execute", unavailable)
+    try:
+        home = client.get("/home")
+        assert home.status_code == 503
+        assert "database unavailable" not in home.get_data(as_text=True)
+        menu = client.get("/api/menu")
+        assert menu.status_code == 503
+        assert menu.json["error"] == "Menu data is temporarily unavailable."
+    finally:
+        event.remove(engine, "before_cursor_execute", unavailable)

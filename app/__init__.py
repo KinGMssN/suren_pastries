@@ -219,6 +219,8 @@ def create_app(config_class=Config):
 
     @app.after_request
     def cache_public_pages_and_invalidate_menu(response):
+        if getattr(g, "database_unavailable", False) and response.status_code < 500:
+            response.status_code = 503
         if request.path in {"/home", "/menu", "/customized-cake", "/api/menu"} and response.status_code == 200:
             response.headers["Cache-Control"] = "public, s-maxage=60, stale-while-revalidate=300"
         if (request.method in {"POST", "PUT", "PATCH", "DELETE"}
@@ -425,13 +427,20 @@ def create_app(config_class=Config):
                         _site_content_cache["app"] is not app
                         or now >= _site_content_cache["expires_at"]
                     ):
-                        _site_content_cache["values"] = dict(
-                            db.session.query(SiteContent.key, SiteContent.value).all()
-                        )
-                        _site_content_cache["app"] = app
-                        _site_content_cache["expires_at"] = (
-                            now + SITE_CONTENT_CACHE_TTL
-                        )
+                        try:
+                            _site_content_cache["values"] = dict(
+                                db.session.query(SiteContent.key, SiteContent.value).all()
+                            )
+                            _site_content_cache["app"] = app
+                            _site_content_cache["expires_at"] = now + SITE_CONTENT_CACHE_TTL
+                        except SQLAlchemyError as exc:
+                            db.session.rollback()
+                            g.database_unavailable = True
+                            app.logger.error(
+                                "Public site content query failed (%s)", type(exc).__name__
+                            )
+                            # Do not cache fallback content as if it came from the database.
+                            _site_content_cache["values"] = {}
                     content_values = _site_content_cache["values"]
                 g.site_content_values = content_values
             return content_values.get(key, default)

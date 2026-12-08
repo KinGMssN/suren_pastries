@@ -1,6 +1,8 @@
 import os
 from datetime import timedelta
 from pathlib import Path
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
@@ -8,6 +10,29 @@ from sqlalchemy.pool import NullPool
 
 basedir = os.path.abspath(os.path.dirname(__file__))
 load_dotenv(os.path.join(basedir, ".env"))
+
+
+def _database_uri(raw_url, *, production, is_vercel):
+    """Validate and normalize the configured SQLAlchemy URL without logging it."""
+    if not raw_url:
+        if production:
+            raise RuntimeError("DATABASE_URL must be configured in production.")
+        return "sqlite:///" + (Path(basedir) / "local.db").as_posix()
+    try:
+        parsed = make_url(raw_url)
+    except (ArgumentError, TypeError, ValueError):
+        raise RuntimeError("DATABASE_URL is invalid; check its scheme and URL encoding.") from None
+    if parsed.drivername == "postgres":
+        parsed = parsed.set(drivername="postgresql+psycopg")
+    elif parsed.drivername == "postgresql":
+        parsed = parsed.set(drivername="postgresql+psycopg")
+    elif parsed.drivername not in {"postgresql+psycopg", "sqlite", "sqlite+pysqlite"}:
+        raise RuntimeError("DATABASE_URL must use PostgreSQL (psycopg) or local SQLite.")
+    if (production or is_vercel) and not parsed.drivername.startswith("postgresql+"):
+        raise RuntimeError("DATABASE_URL must use PostgreSQL on Vercel.")
+    if parsed.drivername.startswith("postgresql+") and (not parsed.host or not parsed.database):
+        raise RuntimeError("DATABASE_URL must include a PostgreSQL host and database name.")
+    return parsed.render_as_string(hide_password=False)
 
 
 class Config:
@@ -24,29 +49,30 @@ class Config:
 
     # SQLAlchemy's psycopg3 dialect is explicit so existing deployment URLs
     # without a driver suffix continue to work after the driver migration.
-    database_url = os.environ.get("DATABASE_URL")
-    if IS_VERCEL and not database_url:
-        raise RuntimeError(
-            "DATABASE_URL must point to an external database on Vercel; "
-            "serverless filesystems are not persistent."
-        )
-    if IS_VERCEL and not database_url.startswith(
-        ("postgres://", "postgresql://", "postgresql+psycopg://")
-    ):
-        raise RuntimeError("DATABASE_URL must use PostgreSQL on Vercel.")
-    database_url = database_url or (
-        "sqlite:///" + (Path(basedir) / "local.db").as_posix()
+    database_url = _database_uri(
+        os.environ.get("DATABASE_URL"), production=IS_PRODUCTION, is_vercel=IS_VERCEL
     )
-    if database_url.startswith("postgres://"):
-        database_url = "postgresql+psycopg://" + database_url[len("postgres://"):]
-    elif database_url.startswith("postgresql://"):
-        database_url = "postgresql+psycopg://" + database_url[len("postgresql://"):]
     SQLALCHEMY_DATABASE_URI = database_url
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     DB_POOL_MODE = os.environ.get("DB_POOL_MODE", "null" if IS_VERCEL else "queue").lower()
-    DATABASE_POOLER_MODE = os.environ.get("DATABASE_POOLER_MODE", "session").lower()
+    _database_port = make_url(database_url).port
+    _transaction_pooler_default = bool(
+        IS_VERCEL and _database_port == 6543
+    )
+    DATABASE_POOLER_MODE = os.environ.get(
+        "DATABASE_POOLER_MODE",
+        "transaction" if _transaction_pooler_default else "session",
+    ).lower()
+    if DATABASE_POOLER_MODE not in {"session", "transaction"}:
+        raise RuntimeError("DATABASE_POOLER_MODE must be 'session' or 'transaction'.")
+    if _transaction_pooler_default and DATABASE_POOLER_MODE != "transaction":
+        raise RuntimeError(
+            "DATABASE_POOLER_MODE must be 'transaction' for PostgreSQL port 6543."
+        )
     if DB_POOL_MODE not in {"null", "queue"}:
         raise RuntimeError("DB_POOL_MODE must be 'null' or 'queue'.")
+    if IS_VERCEL and DB_POOL_MODE != "null":
+        raise RuntimeError("DB_POOL_MODE must be 'null' on Vercel serverless.")
     if SQLALCHEMY_DATABASE_URI.startswith("postgresql+psycopg://"):
         pool_settings = {"pool_pre_ping": True}
         if DB_POOL_MODE == "null":

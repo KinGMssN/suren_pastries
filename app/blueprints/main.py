@@ -1,6 +1,7 @@
 from xml.sax.saxutils import escape
 
 from flask import Blueprint, Response, current_app, render_template
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import load_only, selectinload
 
 from app.models import Category, MenuItem
@@ -27,27 +28,28 @@ def index():
 
 @main_bp.route("/home")
 def home():
-    specials = (
-        MenuItem.query.filter(MenuItem.is_special.is_(True), MenuItem.is_available.is_(True))
-        .options(
-            load_only(
-                MenuItem.id,
-                MenuItem.name,
-                MenuItem.description,
-                MenuItem.price,
-                MenuItem.emoji,
-                MenuItem.tag,
-                MenuItem.image_data,
-            ),
-            selectinload(MenuItem.sizes),
-            selectinload(MenuItem.addon_mappings),
-            selectinload(MenuItem.category).selectinload(Category.addon_mappings),
+    try:
+        specials = (
+            MenuItem.query.filter(MenuItem.is_special.is_(True), MenuItem.is_available.is_(True))
+            .options(
+                load_only(
+                    MenuItem.id, MenuItem.name, MenuItem.description, MenuItem.price,
+                    MenuItem.emoji, MenuItem.tag, MenuItem.image_data,
+                ),
+                selectinload(MenuItem.sizes),
+                selectinload(MenuItem.addon_mappings),
+                selectinload(MenuItem.category).selectinload(Category.addon_mappings),
+            )
+            .order_by(MenuItem.id)
+            .limit(8)
+            .all()
         )
-        .order_by(MenuItem.id)
-        .limit(8)
-        .all()
-    )
-    return render_template("landing.html", specials=specials)
+        return render_template("landing.html", specials=specials)
+    except SQLAlchemyError as exc:
+        from app.extensions import db
+        db.session.rollback()
+        current_app.logger.error("Public home menu query failed (%s)", type(exc).__name__)
+        return render_template("landing.html", specials=[]), 503
 
 
 @main_bp.route("/menu")
@@ -57,15 +59,20 @@ def menu():
 
 @main_bp.route("/customized-cake")
 def customized_cake():
-    cakes = (
-        MenuItem.query.join(Category)
-        .filter(Category.name == "Cakes", MenuItem.is_available.is_(True))
-        .options(load_only(MenuItem.id, MenuItem.name, MenuItem.description,
-                           MenuItem.price, MenuItem.emoji, MenuItem.is_available))
-        .order_by(MenuItem.id)
-        .all()
-    )
-    return render_template("customized_cake.html", cakes=cakes)
+    try:
+        cakes = (
+            MenuItem.query.join(Category)
+            .filter(Category.name == "Cakes", MenuItem.is_available.is_(True))
+            .options(load_only(MenuItem.id, MenuItem.name, MenuItem.description,
+                               MenuItem.price, MenuItem.emoji, MenuItem.is_available))
+            .order_by(MenuItem.id).all()
+        )
+        return render_template("customized_cake.html", cakes=cakes)
+    except SQLAlchemyError as exc:
+        from app.extensions import db
+        db.session.rollback()
+        current_app.logger.error("Public cake menu query failed (%s)", type(exc).__name__)
+        return render_template("customized_cake.html", cakes=[]), 503
 
 
 @main_bp.route("/about")

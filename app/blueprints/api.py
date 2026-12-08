@@ -19,7 +19,7 @@ from flask import Blueprint, current_app, g, jsonify, request, send_file, sessio
 from flask_login import current_user, login_required, login_user, logout_user
 from flask_wtf.csrf import generate_csrf
 from sqlalchemy import case, func, inspect as sqlalchemy_inspect, update
-from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError
+from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, load_only, selectinload
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -1146,37 +1146,42 @@ def get_menu():
     cached = get_menu_cache()
     if cached is not None:
         return jsonify(cached)
-    categories = (
-        Category.query.options(
-            load_only(Category.id, Category.name, Category.sort_order),
-            selectinload(
-                Category.items.and_(MenuItem.is_available.is_(True))
+    try:
+        categories = (
+            Category.query.options(
+                load_only(Category.id, Category.name, Category.sort_order),
+                selectinload(
+                    Category.items.and_(MenuItem.is_available.is_(True))
+                )
+                .load_only(
+                    MenuItem.id,
+                    MenuItem.name,
+                    MenuItem.description,
+                    MenuItem.price,
+                    MenuItem.emoji,
+                    MenuItem.tag,
+                    MenuItem.stock_quantity,
+                    MenuItem.is_available,
+                    MenuItem.in_stock,
+                    MenuItem.is_special,
+                    MenuItem.image_data,
+                    MenuItem.category_id,
+                )
+                .selectinload(MenuItem.sizes),
+                selectinload(Category.items.and_(MenuItem.is_available.is_(True)))
+                .selectinload(MenuItem.category)
+                .load_only(Category.id, Category.name),
+                selectinload(Category.items.and_(MenuItem.is_available.is_(True)))
+                .selectinload(MenuItem.addon_mappings).joinedload(MenuItemAddon.addon),
+                selectinload(Category.addon_mappings).joinedload(CategoryAddon.addon),
             )
-            .load_only(
-                MenuItem.id,
-                MenuItem.name,
-                MenuItem.description,
-                MenuItem.price,
-                MenuItem.emoji,
-                MenuItem.tag,
-                MenuItem.stock_quantity,
-                MenuItem.is_available,
-                MenuItem.in_stock,
-                MenuItem.is_special,
-                MenuItem.image_data,
-                MenuItem.category_id,
-            )
-            .selectinload(MenuItem.sizes),
-            selectinload(Category.items.and_(MenuItem.is_available.is_(True)))
-            .selectinload(MenuItem.category)
-            .load_only(Category.id, Category.name),
-            selectinload(Category.items.and_(MenuItem.is_available.is_(True)))
-            .selectinload(MenuItem.addon_mappings).joinedload(MenuItemAddon.addon),
-            selectinload(Category.addon_mappings).joinedload(CategoryAddon.addon),
+            .order_by(Category.sort_order, Category.name)
+            .all()
         )
-        .order_by(Category.sort_order, Category.name)
-        .all()
-    )
+    except SQLAlchemyError as exc:
+        db.session.rollback()
+        current_app.logger.error("Public menu query failed (%s)", type(exc).__name__)
+        return jsonify({"ok": False, "error": "Menu data is temporarily unavailable."}), 503
     data = {}
     for category in categories:
         category_addons = category.addon_mappings
