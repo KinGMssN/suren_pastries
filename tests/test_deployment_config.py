@@ -34,10 +34,8 @@ def test_environment_example_lists_only_configuration_placeholders():
 def test_vercel_deployment_uses_wsgi_and_publishes_static_assets():
     vercel = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))
     assert "wsgi.py" in vercel["functions"]
-    assert {
-        "source": "/static/(.*)",
-        "destination": "/wsgi.py",
-    } in vercel["rewrites"]
+    assert "buildCommand" in vercel
+    assert "rewrites" not in vercel
     assert (ROOT / ".python-version").read_text(encoding="utf-8").strip() == "3.12"
     assert (ROOT / "app" / "static" / "css" / "main.css").is_file()
     assert "gunicorn" not in (ROOT / "requirements.txt").read_text(encoding="utf-8")
@@ -69,12 +67,7 @@ def test_all_static_assets_resolve_with_and_without_fingerprints(app, client):
         assert response.headers["Cache-Control"] == "public, max-age=31536000, immutable"
         response = client.get(f"/static/{asset_path}")
         assert response.status_code == 200, asset_path
-
-    html = client.get("/home").get_data(as_text=True)
-    assert "?v=" not in html
-    hashed_assets = re.findall(r"/static/[^\s\"']+\.[a-f0-9]{16}\.css", html)
-    assert hashed_assets
-    assert all(client.get(asset_url).status_code == 200 for asset_url in hashed_assets)
+        assert (ROOT / "public" / "static" / Path(*asset_path.split("/"))).is_file()
 
     html = client.get("/home").get_data(as_text=True)
     assert "?v=" not in html
@@ -101,7 +94,7 @@ def test_all_rendered_static_urls_resolve_to_files(client):
         html = response.get_data(as_text=True)
         for url in re.findall(r"(?:src|href)=[\"'](/static/[^\"']+)[\"']", html):
             relative = urlsplit(url).path.removeprefix("/static/")
-            assert (ROOT / "app" / "static" / Path(*relative.split("/"))).is_file(), (
+            assert (ROOT / "public" / "static" / Path(*relative.split("/"))).is_file(), (
                 f"{page} references missing static asset {url}"
             )
 
