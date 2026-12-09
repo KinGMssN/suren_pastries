@@ -1,0 +1,75 @@
+name: Deploy Cloudflare Pages staging
+
+on:
+  push:
+    branches:
+      - staging
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-pages-staging
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    name: Build and deploy staging
+    runs-on: ubuntu-latest
+    environment: staging
+    env:
+      APP_ENV: staging
+      PUBLIC_SITE_URL: ${{ vars.PAGES_STAGING_URL }}
+      CONVEX_URL: ${{ vars.CONVEX_STAGING_URL }}
+      CONVEX_SITE_URL: ${{ vars.CONVEX_STAGING_SITE_URL }}
+      CLERK_JWT_ISSUER_DOMAIN: ${{ vars.CLERK_JWT_ISSUER_DOMAIN }}
+      CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_STAGING_PUBLISHABLE_KEY }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_STAGING_DEPLOY_KEY }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      CF_PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_STAGING_PROJECT }}
+    steps:
+      - name: Check out GitHub source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install frontend and Convex dependencies
+        run: npm ci
+
+      - name: Validate staging deployment configuration
+        shell: bash
+        run: |
+          test -n "$CONVEX_DEPLOY_KEY"
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          test -n "$CF_PAGES_PROJECT"
+          test -n "$PUBLIC_SITE_URL"
+          test -n "$CONVEX_URL"
+          test -n "$CONVEX_SITE_URL"
+          test -n "$CLERK_PUBLISHABLE_KEY"
+          test -n "$CLERK_JWT_ISSUER_DOMAIN"
+
+      - name: Deploy Convex staging functions
+        run: npm run convex:deploy:staging
+
+      - name: Install build dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Build static Pages output
+        run: npm run build:pages
+
+      - name: Deploy staging branch
+        run: npx --yes wrangler@4.172.1 pages deploy dist --project-name "$CF_PAGES_PROJECT" --branch staging

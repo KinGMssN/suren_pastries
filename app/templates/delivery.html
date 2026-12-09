@@ -16,90 +16,17 @@
   <div class="dl-header">
     <div class="dl-title">🚚 Delivery partner</div>
   </div>
-
-  <section class="dl-auth-panel dl-picker" id="delivery-panel-login">
-    <h2>Sign in</h2>
-    <form id="delivery-login-form">
-      <label for="delivery-phone">Phone number</label>
-      <input class="dl-input" id="delivery-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" required/>
-      <label for="delivery-password">Password</label>
-      <div class="dl-password-field"><input class="dl-input" id="delivery-password" name="password" type="password" autocomplete="current-password" required/><button class="dl-password-toggle" type="button" data-password-toggle="delivery-password" aria-label="Show password">Show</button></div>
-      <p class="dl-error" id="delivery-error" role="alert" hidden></p>
-      <button class="dl-btn dl-btn-assign" type="submit">Sign in</button>
-    </form>
-    <div class="dl-auth-links"><button type="button" data-flow="reset-phone">Forgot password?</button><button type="button" data-flow="register-phone">Create an account</button></div>
+  <section class="dl-auth-panel dl-picker" aria-labelledby="delivery-signin-title">
+    <h2 id="delivery-signin-title">Delivery staff sign in</h2>
+    <p class="dl-empty">Use the verified phone number added to the delivery roster by the bakery administrator.</p>
+    <div id="clerk-auth-widget"></div>
+    <p id="delivery-error" class="dl-error" role="status" aria-live="polite" hidden></p>
   </section>
-
-  <section class="dl-auth-panel dl-picker" id="delivery-panel-register-phone" hidden>
-    <h2>Create delivery account</h2>
-    <form id="delivery-register-phone-form">
-      <label for="register-phone">Phone number</label>
-      <input class="dl-input" id="register-phone" type="tel" inputmode="tel" autocomplete="tel" required/>
-      <p class="dl-error" id="register-phone-error" role="alert" hidden></p>
-      <button class="dl-btn dl-btn-assign" type="submit">Send verification code</button>
-    </form>
-    <button class="dl-text-link" type="button" data-flow="login">Back to sign in</button>
-  </section>
-
-  <section class="dl-auth-panel dl-picker" id="delivery-panel-register-otp" hidden>
-    <h2>Verify your phone</h2>
-    <form id="delivery-register-otp-form">
-      <label for="register-code">Six-digit code</label>
-      <input class="dl-input" id="register-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required/>
-      <p class="dl-error" id="register-otp-error" role="alert" hidden></p>
-      <button class="dl-btn dl-btn-assign" type="submit">Verify code</button>
-    </form>
-    <button class="dl-text-link dl-resend" id="register-resend" type="button" data-action="resend-registration" disabled>Resend code in 60s</button>
-  </section>
-
-  <section class="dl-auth-panel dl-picker" id="delivery-panel-register-password" hidden>
-    <h2>Create your password</h2>
-    <form id="delivery-register-password-form">
-      <label for="register-password">Password (6–8 characters)</label>
-      <div class="dl-password-field"><input class="dl-input" id="register-password" type="password" autocomplete="new-password" required/><button class="dl-password-toggle" type="button" data-password-toggle="register-password" aria-label="Show password">Show</button></div>
-      <label for="register-confirm-password">Confirm password</label>
-      <div class="dl-password-field"><input class="dl-input" id="register-confirm-password" type="password" autocomplete="new-password" required/><button class="dl-password-toggle" type="button" data-password-toggle="register-confirm-password" aria-label="Show password">Show</button></div>
-      <p class="dl-error" id="register-password-error" role="alert" hidden></p>
-      <button class="dl-btn dl-btn-assign" type="submit">Create account</button>
-    </form>
-  </section>
-
-  <section class="dl-auth-panel dl-picker" id="delivery-panel-reset-phone" hidden>
-    <h2>Reset password</h2>
-    <form id="delivery-reset-phone-form">
-      <label for="reset-phone">Registered phone number</label>
-      <input class="dl-input" id="reset-phone" type="tel" inputmode="tel" autocomplete="tel" required/>
-      <p class="dl-error" id="reset-phone-error" role="alert" hidden></p>
-      <button class="dl-btn dl-btn-assign" type="submit">Send reset code</button>
-    </form>
-    <button class="dl-text-link" type="button" data-flow="login">Back to sign in</button>
-  </section>
-
-  <section class="dl-auth-panel dl-picker" id="delivery-panel-reset-otp" hidden>
-    <h2>Verify your phone</h2>
-    <form id="delivery-reset-otp-form">
-      <label for="reset-code">Six-digit code</label>
-      <input class="dl-input" id="reset-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required/>
-      <p class="dl-error" id="reset-otp-error" role="alert" hidden></p>
-      <button class="dl-btn dl-btn-assign" type="submit">Verify code</button>
-    </form>
-    <button class="dl-text-link dl-resend" id="reset-resend" type="button" data-action="resend-reset" disabled>Resend code in 60s</button>
-  </section>
-
-  <section class="dl-auth-panel dl-picker" id="delivery-panel-reset-password" hidden>
-    <h2>Choose a new password</h2>
-    <form id="delivery-reset-password-form">
-      <label for="reset-password">New password (6–8 characters)</label>
-      <div class="dl-password-field"><input class="dl-input" id="reset-password" type="password" autocomplete="new-password" required/><button class="dl-password-toggle" type="button" data-password-toggle="reset-password" aria-label="Show password">Show</button></div>
-      <label for="reset-confirm-password">Confirm new password</label>
-      <div class="dl-password-field"><input class="dl-input" id="reset-confirm-password" type="password" autocomplete="new-password" required/><button class="dl-password-toggle" type="button" data-password-toggle="reset-confirm-password" aria-label="Show password">Show</button></div>
-      <p class="dl-error" id="reset-password-error" role="alert" hidden></p>
-      <button class="dl-btn dl-btn-assign" type="submit">Save new password</button>
-    </form>
-  </section>
-
+  <button id="delivery-signout" class="dl-btn dl-btn-logout" type="button" data-action="delivery-logout" hidden>Sign out</button>
   <section id="delivery-work" hidden>
-    <button class="dl-btn dl-btn-logout" type="button" data-action="delivery-logout">Sign out</button>
+    <div class="dl-top">
+      <p id="delivery-welcome"></p>
+    </div>
     <div id="delivery-orders"></div>
   </section>
 </div>

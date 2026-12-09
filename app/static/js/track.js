@@ -231,16 +231,11 @@ referenceImageButton.addEventListener('click', async () => {
   }
   referenceImageButton.disabled = true;
   try {
-    const response = await fetch(
-      `/api/orders/track/${encodeURIComponent(ORDER_NUMBER)}?include_reference_image=1`
-    );
-    const data = await response.json();
-    const imageData = data.custom_cake_details?.reference_image;
-    if (!response.ok || !imageData) {
-      throw new Error(data.error || 'Could not load your reference photo.');
-    }
+    const response = await fetch(`/api/orders/track/${encodeURIComponent(ORDER_NUMBER)}/reference`);
+    if (!response.ok) throw new Error('Sign in to view this private cake photo, then try again.');
+    const imageUrl = URL.createObjectURL(await response.blob());
     const image = document.createElement('img');
-    image.src = imageData;
+    image.src = imageUrl;
     image.alt = 'Your cake reference photo';
     image.width = 800;
     image.height = 600;

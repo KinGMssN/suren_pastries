@@ -1,0 +1,94 @@
+# Staging setup
+
+This repository is prepared to deploy a static Cloudflare Pages site with a dedicated Convex preview deployment. The staging workflow is `.github/workflows/deploy-pages-staging.yml`. It does not run until the external accounts, environment variables, and secrets below are configured.
+
+Staging uses the Cloudflare `pages.dev` address. Do not buy or connect a custom domain or change DNS now. The Pages output is `noindex`; that discourages search indexing but does not make the URL private. Staging must use test payment keys and synthetic customer accounts.
+
+## 1. Create the staging services
+
+1. In Cloudflare, create a Pages project for this repository and choose the project name. The workflow deploys the `staging` branch to that project.
+2. In Convex, create a project for Suren Pastries and create a **preview deploy key** for CI. Do not use a production deploy key or admin key. The workflow deploys the named preview `suren-pastries-staging`; Convex reuses that preview and its data on later deploys. [Convex preview deployments](https://docs.convex.dev/production/multiple-deployments)
+3. Create or select a Clerk **development** instance. Turn on verified phone sign-in, collect a full name for customer accounts, add the Pages staging URL to the allowed origins, and require MFA for administrator accounts.
+4. Create a Clerk JWT template named `convex` with these claims:
+
+   ```json
+   {
+     "aud": "convex",
+     "phone_number": "{{user.primary_phone_number}}",
+     "phone_number_verified": "{{user.phone_number_verified}}",
+     "full_name": "{{user.full_name}}"
+   }
+   ```
+
+   Clerk emits the verification shortcode as a boolean. The app requires the JWT template name `convex` and checks for a verified phone number. [Clerk JWT templates](https://clerk.com/docs/guides/sessions/jwt-templates)
+
+## 2. Create the first Convex preview
+
+Use the preview deploy key securely on a trusted workstation or in your secret manager, then deploy from this checkout:
+
+```powershell
+npm ci
+npm run convex:deploy:staging
+```
+
+The command targets the named preview deployment. Copy its deployment URL (`*.convex.cloud`) and site URL (`*.convex.site`) from the Convex dashboard. Set the preview deployment environment variables in the Convex dashboard under that preview's settings:
+
+- `CLERK_JWT_ISSUER_DOMAIN` — the Clerk development instance issuer URL, including `https://`.
+- `STAGING_WEB_ORIGIN` — the full Pages staging origin, such as `https://staging.<pages-project>.pages.dev`, with no trailing slash. This restricts browser access to private cake-reference images to the staging site.
+- `RAZORPAY_KEY_ID` — a Razorpay **Test Mode** key ID.
+- `RAZORPAY_KEY_SECRET` — its Test Mode secret.
+- `RAZORPAY_WEBHOOK_SECRET` — a new webhook signing secret for staging.
+- `INITIAL_ADMIN_SETUP_TOKEN` — a randomly generated, one-time staging bootstrap token.
+
+Set `CLERK_JWT_ISSUER_DOMAIN` before the next code deploy so Convex loads the correct Clerk issuer. Configure the Razorpay Test Mode webhook to send `payment.captured`, `payment.failed`, and `order.paid` to:
+
+```text
+https://<your-convex-site-host>/payments/razorpay/webhook
+```
+
+Use the same webhook signing secret in the Convex preview environment. Twilio is not used by this staging sign-in flow; Clerk handles development phone verification.
+
+## 3. Configure the GitHub `staging` environment
+
+In the GitHub repository, create an environment named `staging`. Add these **variables**:
+
+| Variable | Value |
+|---|---|
+| `PAGES_STAGING_URL` | Branch URL, commonly `https://staging.<pages-project>.pages.dev` |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account ID |
+| `CLOUDFLARE_PAGES_STAGING_PROJECT` | Pages project name from step 1 |
+| `CONVEX_STAGING_URL` | Convex preview URL ending in `.convex.cloud` |
+| `CONVEX_STAGING_SITE_URL` | Convex preview site URL ending in `.convex.site` |
+| `CLERK_JWT_ISSUER_DOMAIN` | Same issuer URL set on the Convex preview deployment |
+| `CLERK_STAGING_PUBLISHABLE_KEY` | Clerk development publishable key |
+
+Add these **secrets** to the same environment:
+
+| Secret | Value |
+|---|---|
+| `CONVEX_STAGING_DEPLOY_KEY` | Convex preview deploy key for this project |
+| `CLOUDFLARE_API_TOKEN` | Cloudflare API token with permission to deploy to the selected Pages project |
+
+Keep all Razorpay secrets and the one-time admin bootstrap token in the Convex preview environment. They must not be placed in GitHub variables or the frontend build.
+
+## 4. Deploy the staging branch
+
+Create a Git branch named `staging`, then run the GitHub Actions workflow **Deploy Cloudflare Pages staging** with `workflow_dispatch`, or push a change to that branch. The workflow deploys the Convex preview, builds the static site, and publishes the `staging` Pages branch.
+
+The generated `config.js` contains only the public Convex URLs and Clerk publishable key. It never contains the Razorpay secret, webhook secret, deploy keys, or admin bootstrap token.
+
+## 5. Initialize access and catalog
+
+1. Open `/admin/login` on the staging Pages URL and sign in with the Clerk development account for the initial administrator. The first signed-in account that supplies the one-time bootstrap token becomes the staging super admin.
+2. After setup succeeds, remove `INITIAL_ADMIN_SETUP_TOKEN` from the Convex preview deployment. The bootstrap mutation refuses to add another first admin once one exists.
+3. Open `/admin` and choose **Initialize staging catalog**. It imports only the checked-in public menu, team, site content, and default coupons. It does not seed customers, addresses, staff accounts, or orders.
+4. Add delivery partners from **Delivery Staff**. A partner signs in at `/delivery` with the rostered, verified phone number; activate the roster entry after first sign-in.
+5. Exercise checkout only with synthetic accounts and Razorpay Test Mode. Verify payment behavior, order status changes, delivery assignment, COD collection, account deletion, and private cake-reference access before considering production.
+
+## Capacity and domain timing
+
+Plan for the supplied estimate of up to 20 concurrent customers and about 100 visits per day. This is a small initial workload; measure Convex function concurrency, call counts, database I/O, storage, and payment actions during staging. The current 8-second tracking poll should be included in those measurements.
+
+No custom domain or DNS is needed for staging. When the business is ready to buy a domain, compare Cloudflare Registrar (simple Cloudflare DNS integration) with a registrar such as Porkbun plus Cloudflare DNS (more registrar flexibility). Choose the exact brand domain and compare renewal pricing then; this repository leaves DNS untouched. See [the migration design](phase1-target-design.md#domain-options-for-later) for the tradeoffs.
+
+For Convex environment variable management and deployment configuration, see [Convex environment variables](https://docs.convex.dev/production/environment-variables) and [Convex CLI environment commands](https://docs.convex.dev/cli/reference/env).

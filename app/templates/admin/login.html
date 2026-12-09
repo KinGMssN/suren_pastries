@@ -11,22 +11,16 @@
     <div class="login-title">Admin Portal</div>
     <div class="login-sub">Sign in to manage your restaurant</div>
 
-    {% with messages = get_flashed_messages(with_categories=true) %}
-      {% if messages %}
-        {% for category, message in messages %}
-          <div style="background:#FDECEA;color:#B3261E;border-radius:8px;padding:10px 14px;font-size:13px;margin-bottom:14px;text-align:left">{{ message }}</div>
-        {% endfor %}
-      {% endif %}
-    {% endwith %}
-
-    <form method="POST">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <label class="visually-hidden" for="admin-username">Username</label>
-      <input class="login-input" id="admin-username" type="text" name="username" placeholder="Username" autofocus required/>
-      <label class="visually-hidden" for="admin-password">Password</label>
-      <input class="login-input" id="admin-password" type="password" name="password" placeholder="Password" required/>
-      <button class="login-btn" type="submit">Sign in</button>
-    </form>
+    <div id="clerk-auth-widget" aria-live="polite"></div>
+    <section id="admin-bootstrap-panel" hidden style="text-align:left;margin-top:18px">
+      <p class="acct-note">First-time staging setup: enter the one-time token configured in Convex, then this signed-in account becomes the initial super admin.</p>
+      <form id="admin-bootstrap-form">
+        <label class="acct-label" for="admin-bootstrap-token">One-time setup token</label>
+        <input class="login-input" id="admin-bootstrap-token" type="password" autocomplete="off" required/>
+        <button class="login-btn" type="submit">Enable admin access</button>
+        <p id="admin-bootstrap-status" class="acct-note" role="status" aria-live="polite"></p>
+      </form>
+    </section>
   </div>
 </div>
 {% endblock %}

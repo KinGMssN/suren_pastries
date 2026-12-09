@@ -1,0 +1,25 @@
+{
+  "name": "suren-pastries-cloud",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:frontend": "node scripts/build_frontend.mjs",
+    "build:pages": "npm run build:frontend && node scripts/build_pages.mjs",
+    "convex:dev": "convex dev",
+    "convex:deploy:staging": "convex deploy --preview-name suren-pastries-staging",
+    "convex:codegen": "convex codegen",
+    "pages:deploy:staging": "wrangler pages deploy dist --project-name suren-pastries-staging --branch staging"
+  },
+  "dependencies": {
+    "@clerk/clerk-js": "^6.50.1",
+    "convex": "^1.51.1"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "wrangler": "4.172.1",
+    "esbuild": "^0.25.12"
+  },
+  "overrides": {
+    "ws": "^8.23.1"
+  }
+}
