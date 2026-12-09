@@ -12,6 +12,7 @@ function setTab(name, el) {
   if (name === 'team') loadTeam();
   if (name === 'delivery') loadDeliveryStaff();
   if (name === 'content') loadContent();
+  if (name === 'deleted-records') loadDeletedRecords();
 }
 
 function toast(msg) {
@@ -86,14 +87,15 @@ document.addEventListener('click', (e) => {
     case 'edit-delivery-person': openEditDeliveryModal(decodeObj(el.dataset.item)); break;
     case 'toggle-delivery-person': toggleDeliveryPerson(id); break;
     case 'delete-delivery-person': deleteDeliveryPerson(id); break;
+    case 'purge-deleted-record': purgeDeletedRecord(id); break;
     case 'save-content': saveContent(); break;
     case 'order-decision': updateOrderStatus(id, el.dataset.status, el.dataset.customCake === 'true'); break;
-    case 'view-cake-reference': viewCakeReference(id, el.dataset.orderNumber); break;
+    case 'view-cake-reference': viewCakeReference(id); break;
     case 'load-more-orders': loadOrders(true); break;
     case 'load-more-menu': loadMenuEditor(true); break;
     case 'assign-delivery-person': assignDeliveryPerson(id); break;
     case 'download-dashboard': downloadDashboardData(); break;
-    case 'admin-logout': window.SUREN_AUTH?.clerk?.signOut().then(() => { window.location.href = '/admin/login'; }); break;
+    case 'reset-dashboard': resetDashboardOrders(); break;
   }
 });
 
@@ -180,7 +182,7 @@ async function downloadDashboardData() {
     link.href = url;
     const disposition = response.headers.get('Content-Disposition') || '';
     const filename = disposition.match(/filename="([^"]+)"/);
-    link.download = filename ? filename[1] : 'suren-pastries-dashboard.json';
+    link.download = filename ? filename[1] : 'suren-pastries-dashboard.xlsx';
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -197,6 +199,25 @@ async function downloadDashboardData() {
   }
 }
 
+async function resetDashboardOrders() {
+  if (!confirm('Delete all orders and order items? Menu items, customers, and addresses will be kept. Download a fresh report first.')) {
+    return;
+  }
+  const password = prompt('Re-enter your administrator password to confirm this reset.');
+  if (!password) return;
+  try {
+    const result = await api('/dashboard/reset', {
+      method: 'POST', body: JSON.stringify({ password }),
+    });
+    toast(`Removed ${result.deleted_orders} orders and ${result.deleted_items} order items`);
+    loadDashboard();
+    loadOrders();
+  } catch (err) {
+    toast(err.message || 'Could not reset dashboard orders');
+  }
+}
+
+// ───────────────────────── orders ─────────────────────────
 let orderPage = 1;
 let orderHasMore = false;
 
@@ -243,7 +264,7 @@ async function loadOrders(loadNextPage = false) {
           ${o.custom_cake_details ? `<div class="cake-order-details">
             ${escapeHtml(o.custom_cake_details.description)}
             <br>Needed: ${escapeHtml(o.custom_cake_details.required_date)}
-            ${o.custom_cake_details.has_reference_image ? `<br><button class="btn-sm btn-outline" data-action="view-cake-reference" data-id="${o.id}" data-order-number="${escapeHtml(o.order_number)}">View reference photo</button><div id="cake-reference-${o.id}"></div>` : ''}
+            ${o.custom_cake_details.has_reference_image ? `<br><button class="btn-sm btn-outline" data-action="view-cake-reference" data-id="${o.id}">View reference photo</button><div id="cake-reference-${o.id}"></div>` : ''}
           </div>` : ''}
         </td>
         <td>₹${o.total}</td>
@@ -311,27 +332,25 @@ async function assignDeliveryPerson(orderId) {
   }
 }
 
-async function viewCakeReference(orderId, orderNumber) {
+async function viewCakeReference(orderId) {
   const preview = document.getElementById(`cake-reference-${orderId}`);
   if (!preview) return;
   if (preview.firstChild) {
-    if (preview.dataset.objectUrl) URL.revokeObjectURL(preview.dataset.objectUrl);
-    delete preview.dataset.objectUrl;
     preview.replaceChildren();
     return;
   }
   try {
-    const response = await fetch(`/api/orders/track/${encodeURIComponent(orderNumber)}/reference`);
-    if (!response.ok) throw new Error('Reference photo is unavailable.');
-    const objectUrl = URL.createObjectURL(await response.blob());
+    const orders = await api(`/orders?reference_image_order_id=${orderId}`);
+    const imageData = orders.find(order => order.id === orderId)
+      ?.custom_cake_details?.reference_image;
+    if (!imageData) throw new Error('Reference photo is unavailable.');
     const image = document.createElement('img');
     image.className = 'cake-reference-admin-image';
-    image.src = objectUrl;
+    image.src = imageData;
     image.alt = 'Customer cake reference photo';
     image.width = 800;
     image.height = 600;
     image.loading = 'lazy';
-    preview.dataset.objectUrl = objectUrl;
     preview.replaceChildren(image);
   } catch (err) {
     toast(err.message || 'Could not load the reference photo.');
@@ -927,6 +946,37 @@ function escapeHtml(value) {
   })[char]);
 }
 
+async function loadDeletedRecords() {
+  const body = document.getElementById('deleted-records-body');
+  body.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:24px">Loading…</td></tr>`;
+  try {
+    const records = await api('/deleted-records');
+    if (!records.length) {
+      body.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:24px">No archived records</td></tr>`;
+      return;
+    }
+    body.innerHTML = records.map(record => `
+      <tr>
+        <td>${escapeHtml(record.table)}</td>
+        <td>${escapeHtml(record.data.name || '')}</td>
+        <td>${escapeHtml(record.data.phone || '')}</td>
+        <td>${escapeHtml(new Date(record.deleted_at).toLocaleString())}</td>
+        <td><button class="btn-sm btn-outline" data-action="purge-deleted-record" data-id="${Number(record.id)}">Purge</button></td>
+      </tr>
+    `).join('');
+  } catch (err) { toast(err.message); }
+}
+
+async function purgeDeletedRecord(id) {
+  if (!confirm('Permanently purge this archived record? This cannot be undone.')) return;
+  try {
+    await api(`/deleted-records/${id}`, { method: 'DELETE' });
+    toast('Archived record purged');
+    loadDeletedRecords();
+  } catch (err) { toast(err.message); }
+}
+
+// ───────────────────────── boot ─────────────────────────
 if (document.body.dataset.adminRole === 'menu_admin') {
   loadMenuEditor();
 } else {

@@ -44,6 +44,7 @@ from scripts.seed import DEFAULT_CONTENT  # noqa: E402
 
 class PagesBuildConfig(Config):
     SQLALCHEMY_DATABASE_URI = "sqlite://"
+    STATIC_URL_FINGERPRINTING = False
     SECRET_KEY = "static-build-only-not-a-runtime-secret"
     WTF_CSRF_ENABLED = False
     CAPTCHA_ENABLED = False
@@ -289,6 +290,13 @@ def write_redirects() -> None:
     (DIST / "_redirects").write_text("\n".join(redirects) + "\n", encoding="utf-8")
 
 
+def ignore_generated_static(_directory: str, filenames: list[str]) -> set[str]:
+    return {
+        name for name in filenames
+        if name == "manifest.json" or re.search(r"\.[a-f0-9]{16}\.[^.]+$", name)
+    }
+
+
 def write_robots() -> None:
     production = os.environ.get("APP_ENV", "staging").lower() == "production"
     if not production:
@@ -310,6 +318,7 @@ def main() -> None:
     app = create_app(PagesBuildConfig)
     app.testing = True
     app.config["WTF_CSRF_ENABLED"] = False
+    app.jinja_env.globals["static_pages_build"] = True
     install_static_routes(app)
 
     with app.app_context():
@@ -366,7 +375,12 @@ def main() -> None:
             html = html.replace("</body>", f"{tail}</body>", 1)
         destination.write_text(html, encoding="utf-8")
 
-    shutil.copytree(ROOT / "app" / "static", DIST / "static", dirs_exist_ok=True)
+    shutil.copytree(
+        ROOT / "app" / "static", DIST / "static", dirs_exist_ok=True,
+        ignore=ignore_generated_static,
+    )
+    for script_name in ("admin.js", "delivery.js", "track.js"):
+        shutil.copyfile(ROOT / "static-pages" / "js" / script_name, DIST / "static" / "js" / script_name)
     # Do not copy public/uploads: it may contain prior customer cake-reference
     # images. Static output includes only checked-in UI assets and repo-owned
     # catalog/content, never account, order, or uploaded image data.
