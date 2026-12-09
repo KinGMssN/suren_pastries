@@ -12,7 +12,7 @@ from threading import RLock
 from time import monotonic, perf_counter
 from urllib.parse import urlsplit
 
-from flask import Flask, g, request, send_from_directory, session
+from flask import Flask, current_app, g, request, send_from_directory, session
 from flask_cors import CORS
 from sqlalchemy import event
 from sqlalchemy.exc import SQLAlchemyError
@@ -45,13 +45,24 @@ def _static_asset_fingerprint(filename):
     return _fingerprint_static_file(path, stat.st_mtime_ns, stat.st_size)
 
 
-@lru_cache(maxsize=1)
-def _static_manifest():
+@lru_cache(maxsize=8)
+def _load_static_manifest(modified_ns, size):
     try:
         manifest = json.loads(STATIC_MANIFEST.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return {}
     return manifest if isinstance(manifest, dict) else {}
+
+
+def _static_manifest():
+    try:
+        stat = STATIC_MANIFEST.stat()
+    except OSError:
+        return {}
+    return _load_static_manifest(stat.st_mtime_ns, stat.st_size)
+
+
+_static_manifest.cache_clear = _load_static_manifest.cache_clear
 
 
 def _hashed_static_name(filename):
@@ -152,7 +163,11 @@ def create_app(config_class=Config):
 
     @app.url_defaults
     def fingerprint_static_urls(endpoint, values):
-        if endpoint == "static" and values.get("filename"):
+        if (
+            endpoint == "static"
+            and values.get("filename")
+            and app.config.get("STATIC_URL_FINGERPRINTING", True)
+        ):
             filename = values["filename"]
             values["filename"] = _hashed_static_name(filename)
 

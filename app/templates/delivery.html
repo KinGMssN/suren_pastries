@@ -17,6 +17,19 @@
     <div class="dl-title">🚚 Delivery partner</div>
   </div>
 
+  {% if static_pages_build %}
+  <section class="dl-auth-panel dl-picker" aria-labelledby="delivery-signin-title">
+    <h2 id="delivery-signin-title">Delivery staff sign in</h2>
+    <p class="dl-empty">Use the verified phone number added to the delivery roster by the bakery administrator.</p>
+    <div id="clerk-auth-widget"></div>
+    <p id="delivery-error" class="dl-error" role="status" aria-live="polite" hidden></p>
+  </section>
+  <button id="delivery-signout" class="dl-btn dl-btn-logout" type="button" data-action="delivery-logout" hidden>Sign out</button>
+  <section id="delivery-work" hidden>
+    <div class="dl-top"><p id="delivery-welcome"></p></div>
+    <div id="delivery-orders"></div>
+  </section>
+  {% else %}
   <section class="dl-auth-panel dl-picker" id="delivery-panel-login">
     <h2>Sign in</h2>
     <form id="delivery-login-form">
@@ -102,6 +115,7 @@
     <button class="dl-btn dl-btn-logout" type="button" data-action="delivery-logout">Sign out</button>
     <div id="delivery-orders"></div>
   </section>
+  {% endif %}
 </div>
 {% endblock %}
 {% block page_js %}

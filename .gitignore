@@ -4,8 +4,12 @@ __pycache__/
 app/static/manifest.json
 app/static/**/*.????????????????.*
 public/static/
-venv/
+dist/
+node_modules/
+.wrangler/
+app/static/js/convex-bridge.bundle.js
 .venv/
+venv/
 instance/
 *.db
 .DS_Store

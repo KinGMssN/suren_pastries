@@ -12,7 +12,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
-      - run: pytest -q -m "not postgres"
+      - run: python -m pytest -q -m "not postgres"
       - run: pip-audit -r requirements.txt
       - run: ruff check app migrations scripts tests --select E9,F63,F7,F82
   postgres:
@@ -37,6 +37,6 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
-      - run: pytest -q -m postgres
+      - run: python -m pytest -q -m postgres
         env:
           TEST_POSTGRES_URL: postgresql+psycopg://suren:suren@localhost:5432/suren_test

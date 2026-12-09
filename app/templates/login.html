@@ -21,6 +21,9 @@
     <h1 class="acct-title">Welcome</h1>
     <p class="acct-sub">Sign in to your account.</p>
 
+    {% if static_pages_build %}
+    <div id="clerk-auth-widget" aria-live="polite"></div>
+    {% else %}
     <div id="login-error" class="acct-error" style="display:none"></div>
 
     <form id="login-form">
@@ -50,6 +53,7 @@
       <p id="password-reset-status" class="acct-note" role="status" aria-live="polite"></p>
     </section>
     <p class="acct-note">New here? <a href="{{ url_for('main.signup') }}">Create an account</a>.</p>
+    {% endif %}
   </div>
 </div>
 {% endblock %}
