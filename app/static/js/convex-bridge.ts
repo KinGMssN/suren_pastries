@@ -1,4 +1,5 @@
 import { Clerk } from "@clerk/clerk-js";
+import { ui } from "@clerk/ui";
 import { ConvexHttpClient } from "convex/browser";
 import { anyApi } from "convex/server";
 
@@ -33,7 +34,7 @@ function renderSetupMessage(target: HTMLElement, message: string) {
 async function initialize() {
   if (config.clerkPublishableKey) {
     clerk = new Clerk(config.clerkPublishableKey);
-    await clerk.load();
+    await clerk.load({ ui });
     const widget = document.getElementById("clerk-auth-widget") as HTMLDivElement | null;
     if (widget && !clerk.isSignedIn) {
       const path = window.location.pathname.replace(/\/$/, "");

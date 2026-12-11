@@ -12,12 +12,13 @@
   },
   "dependencies": {
     "@clerk/clerk-js": "^6.50.1",
+    "@clerk/ui": "^1.47.3",
     "convex": "^1.51.1"
   },
   "devDependencies": {
+    "esbuild": "^0.25.12",
     "typescript": "^5.9.3",
-    "wrangler": "4.172.1",
-    "esbuild": "^0.25.12"
+    "wrangler": "4.172.1"
   },
   "overrides": {
     "ws": "^8.23.1"
