@@ -2,6 +2,10 @@
 
 Flask 3 ordering site using SQLAlchemy, Flask-Login, SQLite for local development, and PostgreSQL/Redis in production.
 
+## Deployment
+
+The current migration target is a static Cloudflare Pages frontend with a Convex backend/database and Clerk authentication. Follow the [deployment runbook](DEPLOYMENT.md) for staging setup and the later production cutover. The Flask/Vercel instructions below describe the legacy application and are not used by the Pages staging workflow.
+
 ## Local setup
 
 1. Copy `.env.example` to `.env` and replace the development credentials.
