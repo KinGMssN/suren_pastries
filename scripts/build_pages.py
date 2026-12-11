@@ -268,27 +268,12 @@ def write_headers() -> None:
 
 def write_redirects() -> None:
     redirects = [
-        "/home /home.html 200",
-        "/menu /menu.html 200",
-        "/customized-cake /customized-cake.html 200",
-        "/about /about.html 200",
-        "/privacy /privacy.html 200",
-        "/refund-policy /refund-policy.html 200",
-        "/terms /terms.html 200",
-        "/cookies /cookies.html 200",
-        "/cart /cart.html 200",
-        "/login /login.html 200",
-        "/signup /signup.html 200",
-        "/account /account.html 200",
-        "/delivery /delivery.html 200",
-        "/admin /admin/index.html 200",
-        "/admin/ /admin/index.html 200",
-        "/admin/login /admin/login.html 200",
-        "/track/* /track.html 200",
-        "/delivery/order/* /delivery_order.html 200",
+        "/track/* /track 200",
+        "/delivery/order/* /delivery_order 200",
     ]
-    (DIST / "_redirects").write_text("\n".join(redirects) + "\n", encoding="utf-8")
-
+    (DIST / "_redirects").write_text(
+        "\n".join(redirects) + "\n", encoding="utf-8"
+    )
 
 def ignore_generated_static(_directory: str, filenames: list[str]) -> set[str]:
     return {
