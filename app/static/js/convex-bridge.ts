@@ -11,7 +11,11 @@ declare global {
       convexSiteUrl?: string;
       clerkPublishableKey?: string;
     };
-    SUREN_AUTH?: { clerk: Clerk | null; isSignedIn: () => boolean };
+    SUREN_AUTH?: {
+      clerk: Clerk | null;
+      isSignedIn: () => boolean;
+      customerProfile: () => { name: string; email: string };
+    };
     SUREN_BRIDGE_READY?: Promise<void>;
   }
 }
@@ -36,16 +40,17 @@ async function initialize() {
     clerk = new Clerk(config.clerkPublishableKey);
     await clerk.load({ ui });
     const widget = document.getElementById("clerk-auth-widget") as HTMLDivElement | null;
-    if (widget && !clerk.isSignedIn) {
-      const path = window.location.pathname.replace(/\/$/, "");
-      if (path === "/signup") {
-        clerk.mountSignUp(widget, { forceRedirectUrl: "/account" });
-      } else if (path === "/admin/login") {
+    const path = window.location.pathname.replace(/\/$/, "");
+    if (path === "/sso-callback") {
+      await clerk.handleRedirectCallback({
+        signInForceRedirectUrl: "/account",
+        signUpForceRedirectUrl: "/account",
+      });
+    } else if (widget && !clerk.isSignedIn) {
+      if (path === "/admin/login") {
         clerk.mountSignIn(widget, { forceRedirectUrl: "/admin" });
       } else if (path === "/delivery") {
         clerk.mountSignIn(widget, { forceRedirectUrl: "/delivery" });
-      } else {
-        clerk.mountSignIn(widget, { forceRedirectUrl: "/account", signUpUrl: "/signup" });
       }
     }
     const bootstrapPanel = document.getElementById("admin-bootstrap-panel");
@@ -57,12 +62,23 @@ async function initialize() {
   if (deploymentUrl) {
     convex = new ConvexHttpClient(deploymentUrl, { logger: false });
   }
-  window.SUREN_AUTH = { clerk, isSignedIn: () => Boolean(clerk?.isSignedIn) };
+  window.SUREN_AUTH = {
+    clerk,
+    isSignedIn: () => Boolean(clerk?.isSignedIn),
+    customerProfile: () => ({
+      name: clerk?.user?.fullName || "",
+      email: clerk?.user?.primaryEmailAddress?.emailAddress || "",
+    }),
+  };
 }
 
 const ready = initialize().catch((error: unknown) => {
   initError = error instanceof Error ? error.message : "The staging services could not be initialized.";
   console.error("Suren staging initialization failed.", initError);
+  const callbackStatus = document.getElementById("sso-callback-status");
+  if (callbackStatus) {
+    callbackStatus.textContent = "Google sign-in could not be completed. Return to the sign-in page and try again.";
+  }
 });
 window.SUREN_BRIDGE_READY = ready;
 
@@ -178,9 +194,16 @@ async function handleApi(input: RequestInfo | URL, init?: RequestInit): Promise<
       }));
     }
     if (path === "/api/customer/me" && method === "GET") {
-      if (clerk?.isSignedIn) await client.mutation(api.customer.ensureProfile, {});
+      if (clerk?.isSignedIn) await client.mutation(api.customer.syncProfileEmail, {});
       const result = await client.query(api.customer.getMe, {});
       return jsonResponse({ ok: true, ...result });
+    }
+    if (path === "/api/customer/profile" && method === "POST") {
+      const customer = await client.mutation(api.customer.completeProfile, {
+        name: String(data.name || ""),
+        phone: String(data.phone || ""),
+      });
+      return jsonResponse({ ok: true, authenticated: true, customer });
     }
     if (path === "/api/customer/logout" && method === "POST") {
       await clerk?.signOut();
@@ -211,7 +234,12 @@ async function handleApi(input: RequestInfo | URL, init?: RequestInit): Promise<
     }
     if (addressMatch && method === "PUT") {
       return jsonResponse(await client.mutation(api.customer.updateAddress, {
-        id: Number(addressMatch[1]), is_default: Boolean(data.is_default),
+        id: Number(addressMatch[1]),
+        label: typeof data.label === "string" ? data.label : undefined,
+        address_line: typeof data.address_line === "string" ? data.address_line : undefined,
+        city: typeof data.city === "string" ? data.city : undefined,
+        pincode: typeof data.pincode === "string" ? data.pincode : undefined,
+        is_default: Boolean(data.is_default),
       }));
     }
     if (path === "/api/customer/active-order" && method === "GET") {
@@ -519,6 +547,35 @@ function attachRuntimeForms() {
   if (widget && !config.clerkPublishableKey) {
     renderSetupMessage(widget, "Staging sign-in will be enabled when the Clerk development keys are added.");
   }
+  const googleButton = document.getElementById("google-signin-button") as HTMLButtonElement | null;
+  if (googleButton && !config.clerkPublishableKey) {
+    googleButton.disabled = true;
+    const status = document.getElementById("customer-auth-status");
+    if (status) {
+      status.textContent = "Google sign-in is not configured. Please try again later.";
+      status.hidden = false;
+    }
+  }
+  googleButton?.addEventListener("click", async () => {
+    const status = document.getElementById("customer-auth-status");
+    googleButton.disabled = true;
+    if (status) status.hidden = true;
+    try {
+      await ready;
+      if (!clerk?.client) throw new Error("Google sign-in is not configured. Please try again later.");
+      await clerk.client.signIn.authenticateWithRedirect({
+        strategy: "oauth_google",
+        redirectUrl: `${window.location.origin}/sso-callback`,
+        redirectUrlComplete: `${window.location.origin}/account`,
+      });
+    } catch (error) {
+      if (status) {
+        status.textContent = error instanceof Error ? error.message : "Google sign-in could not be started.";
+        status.hidden = false;
+      }
+      googleButton.disabled = false;
+    }
+  });
   const bootstrapForm = document.getElementById("admin-bootstrap-form");
   bootstrapForm?.addEventListener("submit", async (event) => {
     event.preventDefault();

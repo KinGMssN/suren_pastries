@@ -8,19 +8,21 @@ Staging uses the Cloudflare `pages.dev` address. Do not buy or connect a custom 
 
 1. In Cloudflare, create a Pages project for this repository and choose the project name. The workflow deploys the `staging` branch to that project.
 2. In Convex, create a project for Suren Pastries and create a **preview deploy key** for CI. Do not use a production deploy key or admin key. The workflow deploys the named preview `suren-pastries-staging`; Convex reuses that preview and its data on later deploys. [Convex preview deployments](https://docs.convex.dev/production/multiple-deployments)
-3. Create or select a Clerk **development** instance. Turn on verified phone sign-in, collect a full name for customer accounts, add the Pages staging URL to the allowed origins, and require MFA for administrator accounts.
+3. Create or select a Clerk **development** instance. Enable Google OAuth, add the Pages staging URL to the allowed origins and redirect URLs (including `/sso-callback`), and require MFA for administrator accounts. Customer sign-in uses the Google OAuth button; customers do not use passwords or OTP. Keep administrator and delivery sign-in settings unchanged.
 4. Create a Clerk JWT template named `convex` with these claims:
 
    ```json
    {
      "aud": "convex",
+     "email": "{{user.primary_email_address}}",
+     "name": "{{user.full_name}}",
+     "full_name": "{{user.full_name}}",
      "phone_number": "{{user.primary_phone_number}}",
-     "phone_number_verified": "{{user.phone_number_verified}}",
-     "full_name": "{{user.full_name}}"
+     "phone_number_verified": "{{user.phone_number_verified}}"
    }
    ```
 
-   Clerk emits the verification shortcode as a boolean. The app requires the JWT template name `convex` and checks for a verified phone number. [Clerk JWT templates](https://clerk.com/docs/guides/sessions/jwt-templates)
+   The existing `convex` template name is required. Convex reads the signed Google email claim; customers enter their name and phone number once in the profile-completion form. Retain the phone claims because delivery sign-in still uses them. [Clerk JWT templates](https://clerk.com/docs/guides/sessions/jwt-templates)
 
 ## 2. Create the first Convex preview
 
@@ -46,7 +48,7 @@ Set `CLERK_JWT_ISSUER_DOMAIN` before the next code deploy so Convex loads the co
 https://<your-convex-site-host>/payments/razorpay/webhook
 ```
 
-Use the same webhook signing secret in the Convex preview environment. Twilio is not used by this staging sign-in flow; Clerk handles development phone verification.
+Use the same webhook signing secret in the Convex preview environment. Customer authentication does not use Twilio, phone verification, or OTP. Existing delivery sign-in remains unchanged.
 
 ## 3. Configure the GitHub `staging` environment
 

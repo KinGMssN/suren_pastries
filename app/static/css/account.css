@@ -26,6 +26,9 @@
 .addr-default{font-size:11px;background:#E9F7EF;color:#25A35A;padding:2px 8px;border-radius:10px;font-weight:500}
 .addr-text{font-size:13px;color:var(--muted);margin-bottom:6px}
 .addr-link-btn{background:none;border:none;color:var(--accent);font-size:12px;cursor:pointer;padding:0;font-family:'DM Sans',sans-serif}
+.addr-edit-form{border-top:1px solid var(--border);margin-top:10px;padding-top:8px}
+.addr-edit-default{display:flex;align-items:center;gap:8px;margin:10px 0;font-size:13px;color:var(--muted)}
+.addr-edit-default input{width:auto}
 .acct-address-form{border-top:1px solid var(--border);margin-top:16px;padding-top:16px}
 
 .order-card{border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:10px}

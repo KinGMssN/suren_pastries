@@ -87,7 +87,7 @@ def test_all_rendered_static_urls_resolve_to_files(client):
     assert "Built " in result.stdout
     paths = ("/", "/home", "/menu", "/customized-cake", "/about",
              "/privacy", "/refund-policy", "/terms", "/cookies",
-             "/cart", "/login", "/signup", "/account", "/delivery")
+             "/cart", "/login", "/signup", "/sso-callback", "/account", "/delivery")
     for page in paths:
         response = client.get(page)
         assert response.status_code == 200, f"page {page} did not render"

@@ -67,6 +67,7 @@ PUBLIC_PAGES = {
     "/cart": "cart.html",
     "/login": "login.html",
     "/signup": "signup.html",
+    "/sso-callback": "sso-callback.html",
     "/account": "account.html",
     "/delivery": "delivery.html",
     "/admin/login": "admin/login.html",

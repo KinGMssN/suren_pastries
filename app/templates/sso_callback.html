@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Suren Pastries — Signing In{% endblock %}
+{% block page_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/account.css') }}">
+{% endblock %}
+{% block body %}
+<div class="acct-page">
+  <div class="acct-card" style="max-width:420px;margin:60px auto;text-align:center">
+    <h1 class="acct-title">Signing you in</h1>
+    <p class="acct-sub" id="sso-callback-status" role="status">Completing Google sign-in…</p>
+  </div>
+</div>
+{% endblock %}

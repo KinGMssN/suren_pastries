@@ -1,9 +1,10 @@
 import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
-import { requireCustomer, requireIdentity } from "./authz";
+import { isCompleteCustomerProfile, requireCustomer, requireIdentity } from "./authz";
 
 function normalizePhone(value: unknown): string | null {
   if (typeof value !== "string") return null;
+  if (!/^[+\d\s().-]+$/.test(value.trim())) return null;
   let digits = value.replace(/\D/g, "");
   if (digits.length === 12 && digits.startsWith("91")) digits = digits.slice(2);
   return /^\d{10}$/.test(digits) ? digits : null;
@@ -11,15 +12,41 @@ function normalizePhone(value: unknown): string | null {
 
 function identityClaims(identity: Awaited<ReturnType<typeof requireIdentity>>) {
   const claims = identity as typeof identity & {
-    phone_number?: string;
-    phone_number_verified?: boolean;
+    email?: string;
+    email_address?: string;
     full_name?: string;
+    given_name?: string;
+    family_name?: string;
   };
   return {
-    phone: normalizePhone(claims.phone_number),
-    phoneVerified: claims.phone_number_verified === true,
-    name: (claims.name || claims.full_name || "").trim().slice(0, 120),
+    email: (claims.email || claims.email_address || "").trim().slice(0, 254),
+    name: (claims.name || claims.full_name || [claims.given_name, claims.family_name].filter(Boolean).join(" "))
+      .trim().slice(0, 120),
   };
+}
+
+function validName(value: string) {
+  return value.length >= 2 && value.length <= 120 && /\p{L}/u.test(value);
+}
+
+function validEmail(value: string) {
+  return value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+}
+
+function normalizedAddress(args: {
+  label: string;
+  address_line: string;
+  city: string;
+  pincode: string;
+}) {
+  const label = args.label.trim().slice(0, 40) || "Home";
+  const addressLine = args.address_line.trim();
+  const city = args.city.trim();
+  const pincode = args.pincode.trim();
+  if (!addressLine || addressLine.length > 300 || city.length > 80 || !/^\d{0,12}$/.test(pincode)) {
+    throw new ConvexError("Enter a valid delivery address.");
+  }
+  return { label, addressLine, city, pincode };
 }
 
 function money(paise: number) {
@@ -27,39 +54,60 @@ function money(paise: number) {
   return Number.isInteger(rupees) ? rupees : rupees.toFixed(2);
 }
 
-export const ensureProfile = mutation({
-  args: {},
-  handler: async (ctx) => {
+export const completeProfile = mutation({
+  args: { name: v.string(), phone: v.string() },
+  handler: async (ctx, args) => {
     const identity = await requireIdentity(ctx);
     const claims = identityClaims(identity);
-    if (!claims.phone || !claims.phoneVerified || !claims.name) {
-      throw new ConvexError("Verify your phone number and name with sign-in before continuing.");
+    const name = args.name.trim();
+    const phone = normalizePhone(args.phone);
+    if (!validName(name)) throw new ConvexError("Enter your full name.");
+    if (!phone) throw new ConvexError("Enter a valid 10-digit phone number.");
+    if (!claims.email || !validEmail(claims.email)) {
+      throw new ConvexError("Your Google email could not be read from Clerk. Please contact support.");
     }
+
     const existing = await ctx.db
       .query("customers")
       .withIndex("by_authSubject", (q) => q.eq("authSubject", identity.subject))
       .unique();
     const phoneOwner = await ctx.db
       .query("customers")
-      .withIndex("by_phone", (q) => q.eq("phone", claims.phone!))
+      .withIndex("by_phone", (q) => q.eq("phone", phone))
       .unique();
     if (phoneOwner && phoneOwner._id !== existing?._id) {
       throw new ConvexError("This phone number is already linked to another account.");
     }
     if (existing) {
       if (!existing.active) throw new ConvexError("Customer access is unavailable.");
-      await ctx.db.patch(existing._id, { phone: claims.phone, name: claims.name });
-      return { id: existing._id, phone: claims.phone, name: claims.name };
+      await ctx.db.patch(existing._id, { email: claims.email, phone, name });
+      return { id: existing._id, email: claims.email, phone, name };
     }
     const id = await ctx.db.insert("customers", {
       authSubject: identity.subject,
-      phone: claims.phone,
-      name: claims.name,
+      email: claims.email,
+      phone,
+      name,
       createdAt: Date.now(),
-      phoneVerifiedAt: Date.now(),
       active: true,
     });
-    return { id, phone: claims.phone, name: claims.name };
+    return { id, email: claims.email, phone, name };
+  },
+});
+
+export const syncProfileEmail = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const identity = await requireIdentity(ctx);
+    const email = identityClaims(identity).email;
+    if (!email || !validEmail(email)) return { updated: false };
+    const existing = await ctx.db
+      .query("customers")
+      .withIndex("by_authSubject", (q) => q.eq("authSubject", identity.subject))
+      .unique();
+    if (!existing?.active || existing.email === email) return { updated: false };
+    await ctx.db.patch(existing._id, { email });
+    return { updated: true };
   },
 });
 
@@ -67,15 +115,35 @@ export const getMe = query({
   args: {},
   handler: async (ctx) => {
     const identity = await ctx.auth.getUserIdentity();
-    if (!identity) return { authenticated: false, customer: null };
+    if (!identity) return { authenticated: false, needsRegistration: false, customer: null };
+    const claims = identityClaims(identity);
     const customer = await ctx.db
       .query("customers")
       .withIndex("by_authSubject", (q) => q.eq("authSubject", identity.subject))
       .unique();
-    if (!customer?.active) return { authenticated: false, customer: null };
+    if (customer && !customer.active) {
+      return { authenticated: false, needsRegistration: false, customer: null };
+    }
+    if (!customer) {
+      return {
+        authenticated: false,
+        needsRegistration: true,
+        email: claims.email,
+        customer: null,
+      };
+    }
+    const profile = {
+      id: customer._id,
+      name: customer.name,
+      phone: customer.phone,
+      email: customer.email || claims.email,
+    };
+    const complete = isCompleteCustomerProfile({ ...customer, email: profile.email });
     return {
-      authenticated: true,
-      customer: { id: customer._id, phone: customer.phone, name: customer.name },
+      authenticated: complete,
+      needsRegistration: !complete,
+      email: claims.email,
+      customer: profile,
     };
   },
 });
@@ -110,13 +178,7 @@ export const addAddress = mutation({
   },
   handler: async (ctx, args) => {
     const { customer } = await requireCustomer(ctx);
-    const label = args.label.trim().slice(0, 40) || "Home";
-    const addressLine = args.address_line.trim();
-    const city = args.city.trim();
-    const pincode = args.pincode.trim();
-    if (!addressLine || addressLine.length > 300 || city.length > 80 || !/^\d{0,12}$/.test(pincode)) {
-      throw new ConvexError("Enter a valid delivery address.");
-    }
+    const { label, addressLine, city, pincode } = normalizedAddress(args);
     const existing = await ctx.db
       .query("customerAddresses")
       .withIndex("by_customer", (q) => q.eq("customerId", customer._id))
@@ -144,7 +206,14 @@ export const addAddress = mutation({
 });
 
 export const updateAddress = mutation({
-  args: { id: v.number(), is_default: v.boolean() },
+  args: {
+    id: v.number(),
+    label: v.optional(v.string()),
+    address_line: v.optional(v.string()),
+    city: v.optional(v.string()),
+    pincode: v.optional(v.string()),
+    is_default: v.boolean(),
+  },
   handler: async (ctx, args) => {
     const { customer } = await requireCustomer(ctx);
     const address = await ctx.db
@@ -152,6 +221,12 @@ export const updateAddress = mutation({
       .withIndex("by_legacyId", (q) => q.eq("legacyId", args.id))
       .unique();
     if (!address || address.customerId !== customer._id) throw new ConvexError("Address not found.");
+    const { label, addressLine, city, pincode } = normalizedAddress({
+      label: args.label ?? address.label,
+      address_line: args.address_line ?? address.addressLine,
+      city: args.city ?? address.city,
+      pincode: args.pincode ?? address.pincode,
+    });
     if (args.is_default) {
       const addresses = await ctx.db
         .query("customerAddresses")
@@ -161,7 +236,13 @@ export const updateAddress = mutation({
         if (row.isDefault) await ctx.db.patch(row._id, { isDefault: false });
       }
     }
-    await ctx.db.patch(address._id, { isDefault: args.is_default });
+    await ctx.db.patch(address._id, {
+      label,
+      addressLine,
+      city,
+      pincode,
+      isDefault: args.is_default,
+    });
     return { ok: true };
   },
 });

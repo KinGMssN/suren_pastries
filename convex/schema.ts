@@ -26,6 +26,7 @@ const orderChannel = v.union(
 export default defineSchema({
   customers: defineTable({
     authSubject: v.string(),
+    email: v.optional(v.string()),
     phone: v.string(),
     name: v.string(),
     createdAt: v.number(),

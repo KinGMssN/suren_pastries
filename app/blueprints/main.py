@@ -115,6 +115,11 @@ def signup():
     return render_template("signup.html")
 
 
+@main_bp.route("/sso-callback")
+def sso_callback():
+    return render_template("sso_callback.html")
+
+
 @main_bp.route("/account")
 def account():
     return render_template("account.html")
