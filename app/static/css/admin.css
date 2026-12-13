@@ -31,6 +31,7 @@ body{font-family:'DM Sans',sans-serif;background:#F0EDE8;color:var(--dark)}
   cursor:pointer;transition:all 0.2s;margin-bottom:12px;
 }
 .login-btn:hover{background:#a83e1e}
+.login-home-link{display:block;text-decoration:none;margin-bottom:0}
 .login-hint{font-size:11px;color:rgba(255,255,255,0.25)}
 
 /* ADMIN LAYOUT */
@@ -121,17 +122,20 @@ body{font-family:'DM Sans',sans-serif;background:#F0EDE8;color:var(--dark)}
 .table tr:hover td{background:#FFFAF7}
 .orders-table-card{overflow:hidden}
 .orders-table-scroll{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
-.orders-table{min-width:920px;table-layout:fixed}
+.orders-table{min-width:1420px;table-layout:fixed}
 .orders-col-id{width:190px}
-.orders-col-customer{width:135px}
-.orders-col-items{width:auto}
-.orders-col-total{width:95px}
-.orders-col-channel{width:90px}
+.orders-col-customer{width:180px}
+.orders-col-address{width:220px}
+.orders-col-items{width:210px}
+.orders-col-total{width:90px}
+.orders-col-created{width:145px}
+.orders-col-channel{width:100px}
 .orders-col-status{width:230px}
 .orders-table th,.orders-table td{vertical-align:middle}
 .orders-table td{overflow-wrap:anywhere}
-.orders-table td:nth-child(4){white-space:nowrap;font-weight:600}
+.orders-table td:nth-child(5){white-space:nowrap;font-weight:600}
 .order-id-value{display:block;font:500 11px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere;color:var(--muted)}
+.order-contact-detail,.order-address-id{display:block;margin-top:4px;color:var(--muted);font-size:11px;line-height:1.45}
 .order-items-cell{line-height:1.55}
 .order-total-cell{white-space:nowrap;font-weight:600}
 .order-channel-cell{text-transform:capitalize}

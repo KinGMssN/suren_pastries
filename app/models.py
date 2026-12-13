@@ -331,6 +331,7 @@ class Order(db.Model):
     delivery_address = db.Column(db.String(300), default="")
     delivery_city = db.Column(db.String(80), default="")
     delivery_pincode = db.Column(db.String(12), default="")
+    delivery_address_id = db.Column(db.Integer, nullable=True)
 
     delivery_person_id = db.Column(db.Integer, db.ForeignKey("delivery_people.id"), nullable=True)
     delivered_at = db.Column(db.DateTime, nullable=True)
@@ -396,6 +397,7 @@ class Order(db.Model):
             "delivery_address": self.delivery_address,
             "delivery_city": self.delivery_city,
             "delivery_pincode": self.delivery_pincode,
+            "delivery_address_id": self.delivery_address_id,
             "delivery_person": self.delivery_person.name if self.delivery_person else None,
             "delivery_person_id": self.delivery_person_id,
             "delivered_at": self.delivered_at.strftime("%d %b %Y, %I:%M %p") if self.delivered_at else None,

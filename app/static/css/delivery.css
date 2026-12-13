@@ -27,6 +27,8 @@
 .dl-status{font-size:11px;background:#FFF3E0;color:#B36A00;padding:2px 10px;border-radius:10px;font-weight:500}
 .dl-customer{font-size:13px;margin-bottom:4px}
 .dl-customer a{color:var(--accent);text-decoration:none}
+.dl-assigned{font-size:12px;margin:6px 0;color:var(--dark)}
+.dl-area,.dl-address-id{display:block;margin-top:3px;font-size:12px;color:var(--muted)}
 .dl-address{font-size:13px;color:var(--muted);margin-bottom:6px}
 .dl-address a{color:inherit;text-decoration:underline}
 .dl-items{font-size:12px;color:var(--muted);margin-bottom:10px}

@@ -181,8 +181,11 @@ async function loadOrders() {
       customer.appendChild(phone);
       card.appendChild(customer);
 
+      addText(card, 'div', 'dl-assigned', `Delivering: ${order.delivery_person || 'Delivery staff'}`);
       const address = document.createElement('div');
       address.className = 'dl-address';
+      addText(address, 'span', 'dl-address-id', `Address ID: ${order.delivery_address_id ?? '—'}`);
+      addText(address, 'span', 'dl-area', `Area: ${order.delivery_city || 'Not specified'}`);
       const mapsUrl = 'https://maps.google.com/?q=' + encodeURIComponent(
         [order.delivery_address, order.delivery_city, order.delivery_pincode].filter(Boolean).join(', ')
       );

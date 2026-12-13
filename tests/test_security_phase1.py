@@ -62,6 +62,7 @@ def test_delivery_endpoints_require_authentication_and_limit_orders(app, client)
         person.set_password("a-long-test-password")
         db.session.add(person)
         order = create_order(person)
+        order.delivery_address_id = 81
         other_order = create_order(status="ready")
         order_id = order.id
         other_order_id = other_order.id
@@ -86,6 +87,15 @@ def test_delivery_endpoints_require_authentication_and_limit_orders(app, client)
 
     orders = client.get("/api/delivery/orders").get_json()
     assert [row["id"] for row in orders] == [order_id]
+    assert orders[0]["delivery_address_id"] == 81
+    assert orders[0]["delivery_address"] == "1 Test Street"
+    assert orders[0]["delivery_city"] == "Test City"
+    assert orders[0]["delivery_person"] == "Assigned Courier"
+    assert orders[0]["items"] == [{
+        "name": "Test pastry", "qty": 1, "price": "100.00",
+        "addons": [], "size_name": None,
+    }]
+    assert "customer_email" not in orders[0]
     assert client.get(f"/api/delivery/orders/{other_order_id}").status_code == 404
     assert client.post(
         f"/api/delivery/orders/{other_order_id}/deliver",
@@ -803,6 +813,11 @@ def test_customer_session_only_accesses_its_own_records(app, client):
 
 def test_online_checkout_creates_an_order_pending_admin_approval(app, client):
     with app.app_context():
+        admin = AdminUser(username="snapshot-admin", role="super_admin")
+        admin.set_password("snapshot-admin-password")
+        db.session.add(admin)
+        db.session.commit()
+    with app.app_context():
         category = Category(name="Online category")
         customer = Customer(phone="1234567890", name="Online Customer")
         db.session.add_all([category, customer])
@@ -820,9 +835,16 @@ def test_online_checkout_creates_an_order_pending_admin_approval(app, client):
             address_line="1 Payment Street",
             city="Test City",
             pincode="123456",
+            is_default=False,
+        )
+        current_default = CustomerAddress(
+            customer_id=customer.id,
+            address_line="Current default address",
+            city="Other City",
+            pincode="654321",
             is_default=True,
         )
-        db.session.add_all([item, address])
+        db.session.add_all([item, address, current_default])
         db.session.commit()
         customer_id, item_id, address_id = customer.id, item.id, address.id
 
@@ -845,6 +867,21 @@ def test_online_checkout_creates_an_order_pending_admin_approval(app, client):
         order = Order.query.one()
         assert order.status == "pending"
         assert order.payment_status == "pending"
+        assert order.delivery_address_id == address_id
+        assert order.delivery_address == "1 Payment Street"
+        address = db.session.get(CustomerAddress, address_id)
+        address.address_line = "Changed after order"
+        address.city = "Changed City"
+        db.session.commit()
+
+    assert client.post(
+        "/admin/login",
+        data={"username": "snapshot-admin", "password": "snapshot-admin-password"},
+    ).status_code == 302
+    dashboard_orders = client.get("/api/admin/orders").get_json()
+    assert dashboard_orders[0]["delivery_address_id"] == address_id
+    assert dashboard_orders[0]["delivery_address"] == "1 Payment Street"
+    assert dashboard_orders[0]["delivery_city"] == "Test City"
 
 
 def test_razorpay_payment_is_verified_before_online_order_processing(app, client, monkeypatch):

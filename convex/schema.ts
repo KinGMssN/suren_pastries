@@ -189,6 +189,7 @@ export default defineSchema({
     customCakeReferenceStorageId: v.optional(v.id("_storage")),
     quotePaise: v.optional(v.number()),
     quoteConfirmed: v.boolean(),
+    deliveryAddressId: v.optional(v.number()),
     deliveryAddress: v.optional(v.string()),
     deliveryCity: v.optional(v.string()),
     deliveryPincode: v.optional(v.string()),

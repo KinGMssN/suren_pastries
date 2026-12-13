@@ -30,12 +30,16 @@ def test_versioned_migrations_create_schema_and_are_idempotent(app):
             "add_per_user_admin_totp_secret",
             "remove_admin_totp_secret",
             "add_delivery_partner_authentication",
+            "add_order_delivery_address_id",
         ]
         assert upgrade() == []
         versions = db.session.execute(
             text("SELECT version FROM schema_migrations ORDER BY version")
         ).scalars().all()
-        assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+        assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+        assert "delivery_address_id" in {
+            column["name"] for column in inspect(db.engine).get_columns("orders")
+        }
         assert {"delivery_auth_challenges"} <= set(inspect(db.engine).get_table_names())
         assert "totp_secret_encrypted" not in {
             column["name"] for column in inspect(db.engine).get_columns("admin_users")
@@ -103,6 +107,7 @@ def test_column_migration_upgrades_legacy_tables(app):
             "add_per_user_admin_totp_secret",
             "remove_admin_totp_secret",
             "add_delivery_partner_authentication",
+            "add_order_delivery_address_id",
         ]
         inspector = inspect(db.engine)
         expected = {

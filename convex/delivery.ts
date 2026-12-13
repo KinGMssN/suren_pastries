@@ -30,6 +30,7 @@ async function deliveryOrderPayload(ctx: QueryCtx, order: Doc<"orders">) {
     status: order.status,
     payment_status: order.paymentStatus,
     total: money(order.totalPaise),
+    delivery_address_id: order.deliveryAddressId ?? null,
     delivery_address: order.deliveryAddress || "",
     delivery_city: order.deliveryCity || "",
     delivery_pincode: order.deliveryPincode || "",

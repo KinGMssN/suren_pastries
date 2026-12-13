@@ -39,8 +39,11 @@ function renderDeliveryOrder(order) {
   customer.appendChild(phone);
   card.appendChild(customer);
 
+  deliveryText(card, 'div', 'dl-assigned', `Delivering: ${order.delivery_person || 'Delivery staff'}`);
   const address = document.createElement('div');
   address.className = 'dl-address';
+  deliveryText(address, 'span', 'dl-address-id', `Address ID: ${order.delivery_address_id ?? '—'}`);
+  deliveryText(address, 'span', 'dl-area', `Area: ${order.delivery_city || 'Not specified'}`);
   const addressText = [order.delivery_address, order.delivery_city, order.delivery_pincode].filter(Boolean).join(', ');
   const mapLink = document.createElement('a');
   mapLink.href = `https://maps.google.com/?q=${encodeURIComponent(addressText)}`;

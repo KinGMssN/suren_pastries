@@ -1,3 +1,5 @@
+from flask import url_for
+
 from app.extensions import db
 from app.models import AdminUser, Customer
 
@@ -19,6 +21,10 @@ def test_admin_login_uses_username_and_password_only_in_production(app, client):
     assert page.status_code == 200
     assert b'name="username"' in page.data
     assert b'name="password"' in page.data
+    assert b'Back to Home' in page.data
+    with app.test_request_context():
+        home_url = url_for("main.home")
+    assert f'href="{home_url}"'.encode() in page.data
     assert b"Authenticator" not in page.data
     assert b"otp_code" not in page.data
 

@@ -24,15 +24,17 @@ function newLegacyId() {
 }
 
 async function orderPayload(ctx: QueryCtx, order: Doc<"orders">) {
-  const [items, person] = await Promise.all([
+  const [items, person, customer] = await Promise.all([
     ctx.db.query("orderItems").withIndex("by_order", (q) => q.eq("orderId", order._id)).take(50),
     order.deliveryPersonId ? ctx.db.get(order.deliveryPersonId) : null,
+    order.customerId ? ctx.db.get(order.customerId) : null,
   ]);
   return {
     id: order.legacyId || 0,
     order_number: order.orderNumber,
     customer_name: order.customerName || "Deleted customer",
     customer_phone: order.customerPhone || "",
+    customer_email: customer?.email || "",
     channel: order.channel,
     status: order.status,
     payment_status: order.paymentStatus,
@@ -50,6 +52,7 @@ async function orderPayload(ctx: QueryCtx, order: Doc<"orders">) {
     item_count: items.reduce((sum, item) => sum + item.quantity, 0),
     created_at: new Date(order.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }),
     updated_at: new Date(order.updatedAt).toISOString(),
+    delivery_address_id: order.deliveryAddressId ?? null,
     delivery_address: order.deliveryAddress || "",
     delivery_city: order.deliveryCity || "",
     delivery_pincode: order.deliveryPincode || "",

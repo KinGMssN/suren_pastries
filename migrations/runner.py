@@ -361,6 +361,17 @@ def _add_delivery_authentication(connection):
     DeliveryAuthChallenge.__table__.create(connection, checkfirst=True)
 
 
+def _add_order_delivery_address_id(connection):
+    inspector = inspect(connection)
+    if "orders" not in set(inspector.get_table_names()):
+        raise RuntimeError("Cannot add order address snapshots before orders exists.")
+    columns = {column["name"] for column in inspector.get_columns("orders")}
+    if "delivery_address_id" not in columns:
+        connection.execute(text(
+            'ALTER TABLE "orders" ADD COLUMN "delivery_address_id" INTEGER NULL'
+        ))
+
+
 _MIGRATIONS = (
     (1, "create_base_schema", _create_base_schema),
     (2, "add_auth_checkout_and_inventory_columns", _add_model_columns),
@@ -377,6 +388,7 @@ _MIGRATIONS = (
     (11, "add_per_user_admin_totp_secret", _add_admin_totp_secret),
     (12, "remove_admin_totp_secret", _remove_admin_totp_secret),
     (13, "add_delivery_partner_authentication", _add_delivery_authentication),
+    (14, "add_order_delivery_address_id", _add_order_delivery_address_id),
 )
 
 

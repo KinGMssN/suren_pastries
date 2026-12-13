@@ -211,7 +211,7 @@ async function loadOrders(loadNextPage = false) {
   } else {
     orderPage = 1;
     loadMore.hidden = true;
-    body.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:24px">Loading…</td></tr>`;
+    body.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:24px">Loading…</td></tr>`;
   }
   try {
     const params = new URLSearchParams({ page: String(orderPage) });
@@ -230,7 +230,7 @@ async function loadOrders(loadNextPage = false) {
     const activeDeliveryPeople = deliveryPeople.filter(person => person.active);
     if (!orders.length) {
       if (!loadNextPage) {
-        body.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:24px">No orders found</td></tr>`;
+        body.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:24px">No orders found</td></tr>`;
       }
       loadMore.hidden = true;
       return;
@@ -238,7 +238,13 @@ async function loadOrders(loadNextPage = false) {
     const rows = orders.map(o => `
       <tr>
         <td class="order-id-cell"><span class="order-id-value">${escapeHtml(o.order_number)}</span></td>
-        <td class="order-customer-cell">${escapeHtml(o.customer_name)}</td>
+        <td class="order-customer-cell">${escapeHtml(o.customer_name)}
+          <span class="order-contact-detail">Phone: ${escapeHtml(o.customer_phone || '—')}</span>
+          <span class="order-contact-detail">Email: ${escapeHtml(o.customer_email || '—')}</span>
+        </td>
+        <td>${escapeHtml([o.delivery_address, o.delivery_city, o.delivery_pincode].filter(Boolean).join(', ') || '—')}
+          <span class="order-address-id">Address ID: ${escapeHtml(o.delivery_address_id ?? '—')}</span>
+        </td>
         <td class="order-items-cell">${o.items.map(i => `${i.qty}× ${escapeHtml(i.name)}`).join(', ')}
           ${o.custom_cake_details ? `<div class="cake-order-details">
             ${escapeHtml(o.custom_cake_details.description)}
@@ -246,7 +252,8 @@ async function loadOrders(loadNextPage = false) {
             ${o.custom_cake_details.has_reference_image ? `<br><button class="btn-sm btn-outline" data-action="view-cake-reference" data-id="${o.id}" data-order-number="${escapeHtml(o.order_number)}">View reference photo</button><div id="cake-reference-${o.id}"></div>` : ''}
           </div>` : ''}
         </td>
-        <td>₹${o.total}</td>
+        <td class="order-total-cell">₹${o.total}</td>
+        <td>${escapeHtml(o.created_at || '—')}</td>
         <td class="order-channel-cell">${escapeHtml(o.channel)}</td>
         <td class="order-status-cell">
           ${o.status === 'ready' ? `
@@ -286,7 +293,7 @@ async function loadOrders(loadNextPage = false) {
     if (loadNextPage) orderPage = Math.max(1, orderPage - 1);
     toast(err.message || 'Could not load orders');
     if (!loadNextPage) {
-      body.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:24px">Could not load orders</td></tr>`;
+      body.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:24px">Could not load orders</td></tr>`;
     }
   } finally {
     loadMore.disabled = false;
