@@ -215,8 +215,9 @@
         </div>
       </div>
     </div>
+    {% endif %}
 
-    {% if not static_pages_build %}
+    {% if not static_pages_build and not current_user.is_menu_admin %}
     <div class="tab-content" id="tab-deleted-records">
       <div class="top-bar"><div class="page-title">Deleted records</div></div>
       <p style="font-size:13px;color:var(--muted);margin-bottom:16px">
@@ -236,9 +237,6 @@
     </div>
     {% endif %}
 
-  </div>
-  </div>{% endif %}
-
   {% if not current_user.is_menu_admin %}<div class="tab-content" id="tab-admin-management" data-super-admin-only>
     <div class="top-bar"><div class="page-title">Admin Management</div></div>
     <div class="chart-card" style="margin-bottom:16px">
@@ -251,6 +249,9 @@
     </div>
     <div class="menu-editor-grid" id="admin-roles-grid"></div>
   </div>{% endif %}
+
+  </div>
+</div>
 
 <!-- ADD / EDIT MENU ITEM MODAL -->
 <div class="modal-overlay" id="modal">
