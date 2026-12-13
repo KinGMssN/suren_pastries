@@ -10,4 +10,11 @@ crons.interval(
   {},
 );
 
+crons.interval(
+  "prune expired delivery auth state",
+  { hours: 1 },
+  internal.delivery.pruneExpiredAuthState,
+  {},
+);
+
 export default crons;

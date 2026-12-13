@@ -36,7 +36,7 @@ Use independent development, staging, and production deployments. A Pages previe
 
 ### Recommendation for evaluation
 
-For staging, use a Clerk **development** instance, separate Convex staging deployment, Cloudflare Pages preview, and Razorpay Test Mode. Customers authenticate with Google OAuth and complete a Convex profile with their full name and phone number. Administrator MFA and the existing delivery sign-in remain separate. This supports rehearsal without importing existing customers or contacting real customers.
+For staging, use a Clerk **development** instance, separate Convex staging deployment, Cloudflare Pages preview, and Razorpay Test Mode. Customers authenticate with Google OAuth and complete a Convex profile with their full name and phone number. Admin accounts authenticate with Clerk and use Convex role assignments. Delivery accounts use independent Convex-managed credentials and sessions. This supports rehearsal without importing existing customers or contacting real customers.
 
 For production after a domain is purchased, Clerk remains the hosted option. Customer Google OAuth does not require phone OTP; administrator MFA and the existing delivery phone sign-in may have plan requirements. Existing customer password import is no longer needed because the customer dataset is being excluded. Clerk Pro currently lists MFA and a $20/month price when billed annually; SMS authentication is separately priced/available by plan. [Clerk auth options](https://clerk.com/docs/guides/configure/auth-strategies/sign-up-sign-in-options), [Clerk pricing](https://clerk.com/pricing)
 
@@ -50,7 +50,8 @@ Convex Auth is the lower-cost alternative: its current v2 docs call it stable an
 
 - Use Clerk Google OAuth for customer sign-in. After first sign-in, require full name and phone number and upsert a Convex profile keyed by the Clerk user ID. Reuse complete profiles on future sign-ins; do not collect addresses during registration.
 - Do not migrate previous customer accounts, password hashes, saved addresses, OTP challenges, reset codes, or sessions. New customers register after cutover.
-- Delivery partners are provisioned in the admin roster, then link a verified Clerk phone on their first sign-in. The administrator activates that roster entry after sign-in. Clerk MFA should be enabled for administrators before staging is used beyond setup.
+- Only the configured initial Super Admin can use the one-time bootstrap token. Super Admins assign later roles by email; Convex binds an assignment to the user's Clerk subject at first sign-in. Admin and Super Admin authorization is checked inside Convex.
+- Delivery partners are provisioned by a Super Admin with a name, unique phone number and password. Convex stores PBKDF2 password hashes and hashed, expiring session tokens. Delivery personnel do not use Clerk or manage their own credentials.
 - Enforce all roles in Convex from the verified identity and server-side role tables, regardless of the identity provider.
 
 No previous customer identity records or customer credentials migrate. Staff sessions and pending OTP challenges also do not migrate; staff re-authenticate after cutover. Do not copy legacy session cookies, reset codes, OTP hashes, or delivery verification tokens.
@@ -63,8 +64,10 @@ Use Convex document IDs internally. Numeric `legacyId` values are compatibility 
 |---|---|---|
 | `customers` | Post-cutover accounts only: `authSubject`, normalized phone, name, created time, account state | `by_authSubject`, `by_phone`; initial production setup leaves this table empty |
 | `customerAddresses` | customer ID, label, address line, city, pincode, default flag | `by_customer`, `by_customer_default`; only owner and authorized staff can read |
-| `admins` | `authSubject`, legacy username, role (`super_admin` / `menu_admin`), active flag, created time | `by_authSubject`, `by_username`; role stored server-side |
-| `deliveryPeople` | `authSubject`, name, phone, active, phone-verified, created time | `by_authSubject`, `by_phone`; never expose password hashes in Convex |
+| `admins` | legacy Clerk subject, username, role and active flag | `by_authSubject`, `by_username`; retained for existing admin records |
+| `adminRoleAssignments` | normalized email, optional bound Clerk subject, exactly `super_admin` or `admin`, active state and timestamps | `by_email`, `by_authSubject`; email identifies initial assignment, Clerk subject is the stable login identity; legacy `menu_admin` maps to `admin` |
+| `deliveryPeople` | name, unique phone, active state, PBKDF2 salt/hash and created time | `by_phone`; never return password fields from public functions |
+| `deliverySessions` | hashed random token, delivery person ID, active flag, creation/expiry/revocation times | `by_tokenHash`, `by_deliveryPerson_active`, `by_expiresAt`; only session tokens are accepted for delivery operations |
 | `categories` | name, sort order | `by_name`, `by_sortOrder` |
 | `menuItems` | name, description, price paise, emoji/tag, stock quantity or unlimited, availability/in-stock/special flags, category ID, image storage ID, created time | `by_category`, `by_available`, `by_special`; add compound indexes for actual bounded query patterns |
 | `menuItemSizes` | menu item ID, name, price paise, default/available flags, display order | `by_menuItem`, optionally `by_menuItem_available_order` |
@@ -73,14 +76,14 @@ Use Convex document IDs internally. Numeric `legacyId` values are compatibility 
 | `categoryAddons` | category ID, add-on ID, optional price override paise | `by_category`, `by_addon` |
 | `teamMembers` | name, role, avatar emoji, optional photo storage ID, sort order | `by_sortOrder`; public query returns only published fields |
 | `coupons` | normalized code, description, type, percent or flat paise value, max uses, uses, expiry, active | `by_code`, `by_active_expiry`; usage and redemption update in checkout mutation |
-| `orders` | opaque order number, idempotency key, customer ID/contact snapshot, channel/status/payment status, provider references, quote fields, delivery snapshot, assigned delivery person, COD-collected flag, money totals, coupon, timestamps, optional `activeCustomerKey` | `by_orderNumber`, `by_idempotencyKey`, `by_customer_createdAt`, `by_status_createdAt`, `by_deliveryPerson_status`, `by_razorpayOrderId`, `by_activeCustomerKey` |
+| `orders` | opaque order number, idempotency key, customer ID/contact snapshot, channel/status/payment status, provider references, quote fields, delivery snapshot, assigned delivery person, COD-collected flag, money totals, coupon, timestamps, optional `activeCustomerKey` | `by_orderNumber`, `by_idempotencyKey`, `by_customer_createdAt`, `by_status_createdAt`, `by_deliveryPerson`, `by_deliveryPerson_status`, `by_razorpayOrderId`, `by_activeCustomerKey` |
 | `orderItems` | order ID, optional menu item ID, name/emoji/size/add-on snapshots, unit prices in paise, quantity | `by_order`; immutable after payment/acceptance except controlled correction flow |
 | `paymentWebhookEvents` | provider event ID, event type, order/payment reference, received/processed time, outcome, body digest | `by_providerEventId`, `by_receivedAt`; do not persist raw webhook body or payment secret |
 | `siteContent` | key, value | key lookup; sanitize/escape at render boundary |
 | `auditLogs` | actor ID/role snapshot, action, resource type/ID, timestamp, outcome | `by_actor_time`, `by_time`; no passwords, OTPs, auth tokens, or full request bodies |
 
 | `dashboardExportLogs` | admin subject, export type, export time | `by_admin_time`, `by_time`; no exported PII in this table |
-| `rateLimitBuckets` | keyed hash of phone/IP or principal, action, window, count, expiry | `by_key_action`, `by_expiresAt`; reserved for future application-specific limits |
+| `rateLimitBuckets` | keyed hash of delivery mobile number, action, window, count, expiry | `by_key_action`, `by_expiresAt`; throttles delivery login attempts and expired buckets are pruned hourly |
 | `dailyMetrics` | date and bounded dashboard aggregates | `by_dateKey`; optional if order volume makes live dashboard aggregation too expensive |
 
 ## 4. Checkout and order rules
@@ -102,7 +105,7 @@ The table summarizes the implemented staging backend responsibilities and their 
 | Customer profile, address CRUD, order history, active order | owner-scoped queries/mutations | Derive customer ID from verified identity; reject IDs belonging to another customer |
 | Public order tracking | narrowly scoped query/HTTP action by opaque order number | Return status and safe summary only; do not return phone, full address, payment identifiers, or staff account data |
 | Checkout and custom cake quote confirmation | mutations; provider calls in actions | Mutation owns pricing, inventory, coupon count, idempotency, active-order constraint; quote changes are audited |
-| Admin menu, sizes, add-ons, import | mutations and paginated admin queries | `super_admin` and `menu_admin` only; validate imported rows and cap batch size |
+| Admin menu, sizes, add-ons, import | mutations and paginated admin queries | Super Admin and Admin; validate imported rows and cap batch size |
 | Admin orders, dashboard, JSON exports, coupons, content, team, delivery roster | mutations/queries/actions | `super_admin` only; exports are bounded and logged; no deleted-customer archive is created |
 | Delivery order list/detail/assignment/delivered | queries/mutations | Staff can see only assigned orders and the minimum address details needed for delivery; delivery completion must match assigned order |
 | Razorpay order creation and checkout verification | Node action plus internal mutation | Secret held only in Convex environment; verify signature and fetch provider order/payment state server-side |

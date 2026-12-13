@@ -8,7 +8,7 @@ Staging uses the Cloudflare `pages.dev` address. Do not buy or connect a custom 
 
 1. In Cloudflare, create a Pages project for this repository and choose the project name. The workflow deploys the `staging` branch to that project.
 2. In Convex, create a project for Suren Pastries and create a **preview deploy key** for CI. Do not use a production deploy key or admin key. The workflow deploys the named preview `suren-pastries-staging`; Convex reuses that preview and its data on later deploys. [Convex preview deployments](https://docs.convex.dev/production/multiple-deployments)
-3. Create or select a Clerk **development** instance. Enable Google OAuth, add the Pages staging URL to the allowed origins and redirect URLs (including `/sso-callback`), and require MFA for administrator accounts. Customer sign-in uses the Google OAuth button; customers do not use passwords or OTP. Keep administrator and delivery sign-in settings unchanged.
+3. Create or select a Clerk **development** instance. Enable Google OAuth, add the Pages staging URL to the allowed origins and redirect URLs (including `/sso-callback`), and require MFA for administrator accounts. Customer sign-in uses the Google OAuth button; customers do not use passwords or OTP. Delivery personnel do not use Clerk.
 4. Create a Clerk JWT template named `convex` with these claims:
 
    ```json
@@ -22,7 +22,7 @@ Staging uses the Cloudflare `pages.dev` address. Do not buy or connect a custom 
    }
    ```
 
-   The existing `convex` template name is required. Convex reads the signed Google email claim; customers enter their name and phone number once in the profile-completion form. Retain the phone claims because delivery sign-in still uses them. [Clerk JWT templates](https://clerk.com/docs/guides/sessions/jwt-templates)
+   The existing `convex` template name is required. Convex reads the signed email claim for initial administrator assignment; it binds the assignment to the stable Clerk subject on first authorized sign-in. Customers enter their name and phone number once in the profile-completion form. [Clerk JWT templates](https://clerk.com/docs/guides/sessions/jwt-templates)
 
 ## 2. Create the first Convex preview
 
@@ -41,6 +41,7 @@ The command targets the named preview deployment. Copy its deployment URL (`*.co
 - `RAZORPAY_KEY_SECRET` — its Test Mode secret.
 - `RAZORPAY_WEBHOOK_SECRET` — a new webhook signing secret for staging.
 - `INITIAL_ADMIN_SETUP_TOKEN` — a randomly generated, one-time staging bootstrap token.
+- `INITIAL_ADMIN_EMAIL` — the verified primary email of the Clerk account allowed to perform initial Super Admin bootstrap.
 
 Set `CLERK_JWT_ISSUER_DOMAIN` before the next code deploy so Convex loads the correct Clerk issuer. Configure the Razorpay Test Mode webhook to send `payment.captured`, `payment.failed`, and `order.paid` to:
 
@@ -48,7 +49,7 @@ Set `CLERK_JWT_ISSUER_DOMAIN` before the next code deploy so Convex loads the co
 https://<your-convex-site-host>/payments/razorpay/webhook
 ```
 
-Use the same webhook signing secret in the Convex preview environment. Customer authentication does not use Twilio, phone verification, or OTP. Existing delivery sign-in remains unchanged.
+Use the same webhook signing secret in the Convex preview environment. Customer authentication does not use Twilio, phone verification, or OTP.
 
 ## 3. Configure the GitHub `staging` environment
 
@@ -71,7 +72,7 @@ Add these **secrets** to the same environment:
 | `CONVEX_STAGING_DEPLOY_KEY` | Convex preview deploy key for this project |
 | `CLOUDFLARE_API_TOKEN` | Cloudflare API token with permission to deploy to the selected Pages project |
 
-Keep all Razorpay secrets and the one-time admin bootstrap token in the Convex preview environment. They must not be placed in GitHub variables or the frontend build.
+Keep all Razorpay secrets and both one-time admin bootstrap values in the Convex preview environment. They must not be placed in GitHub variables or the frontend build.
 
 ## 4. Deploy the staging branch
 
@@ -81,10 +82,10 @@ The generated `config.js` contains only the public Convex URLs and Clerk publish
 
 ## 5. Initialize access and catalog
 
-1. Open `/admin/login` on the staging Pages URL and sign in with the Clerk development account for the initial administrator. The first signed-in account that supplies the one-time bootstrap token becomes the staging super admin.
-2. After setup succeeds, remove `INITIAL_ADMIN_SETUP_TOKEN` from the Convex preview deployment. The bootstrap mutation refuses to add another first admin once one exists.
+1. Open `/admin/login` on the staging Pages URL and sign in to Clerk using the account matching `INITIAL_ADMIN_EMAIL`. Initial bootstrap also requires `INITIAL_ADMIN_SETUP_TOKEN`; other signed-in accounts cannot claim this role.
+2. After setup succeeds, remove both bootstrap values from the Convex preview deployment. The bootstrap mutation refuses to add another first admin once one exists.
 3. Open `/admin` and choose **Initialize staging catalog**. It imports only the checked-in public menu, team, site content, and default coupons. It does not seed customers, addresses, staff accounts, or orders.
-4. Add delivery partners from **Delivery Staff**. A partner signs in at `/delivery` with the rostered, verified phone number; activate the roster entry after first sign-in.
+4. Add delivery partners from **Delivery Staff**, providing their name, unique mobile number and initial password. They sign in at `/delivery` without Clerk. Password resets and deactivation are managed from the same section.
 5. Exercise checkout only with synthetic accounts and Razorpay Test Mode. Verify payment behavior, order status changes, delivery assignment, COD collection, account deletion, and private cake-reference access before considering production.
 
 ## Capacity and domain timing

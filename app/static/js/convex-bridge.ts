@@ -169,7 +169,7 @@ function jsonResponse(data: unknown, status = 200, extraHeaders: Record<string, 
 function errorResponse(error: unknown, path: string) {
   const message = error instanceof Error ? error.message : "Request failed.";
   const status = /not found/i.test(message) ? 404
-    : /authentication|required|access is unavailable|admin access/i.test(message) ? 401
+    : /authentication|required|access is unavailable|admin access|delivery session is unavailable/i.test(message) ? 401
       : 400;
   if (status === 401 && path.startsWith("/api/admin/")) window.location.assign("/admin/login");
   return jsonResponse({ ok: false, error: message }, status);
@@ -309,20 +309,41 @@ async function handleApi(input: RequestInfo | URL, init?: RequestInit): Promise<
     }
     if (path === "/api/admin/delivery-people" && method === "POST") {
       return jsonResponse(await client.mutation(api.admin.saveDeliveryPerson, {
-        name: String(data.name || ""), phone: String(data.phone || ""),
+        name: String(data.name || ""), phone: String(data.phone || ""), password: String(data.password || ""),
       }));
     }
-    const deliveryPersonMatch = path.match(/^\/api\/admin\/delivery-people\/(\d+)(?:\/(toggle))?$/);
+    const deliveryPersonMatch = path.match(/^\/api\/admin\/delivery-people\/(\d+)(?:\/(toggle|password))?$/);
+    if (deliveryPersonMatch && deliveryPersonMatch[2] === "password" && method === "POST") {
+      return jsonResponse(await client.mutation(api.admin.resetDeliveryPassword, {
+        id: Number(deliveryPersonMatch[1]), password: String(data.password || ""),
+      }));
+    }
     if (deliveryPersonMatch && deliveryPersonMatch[2] === "toggle" && method === "POST") {
       return jsonResponse(await client.mutation(api.admin.toggleDeliveryPerson, { id: Number(deliveryPersonMatch[1]) }));
     }
     if (deliveryPersonMatch && !deliveryPersonMatch[2] && method === "PUT") {
       return jsonResponse(await client.mutation(api.admin.saveDeliveryPerson, {
         id: Number(deliveryPersonMatch[1]), name: String(data.name || ""), phone: String(data.phone || ""),
+        ...(typeof data.password === "string" && data.password ? { password: data.password } : {}),
       }));
     }
     if (deliveryPersonMatch && !deliveryPersonMatch[2] && method === "DELETE") {
       return jsonResponse(await client.mutation(api.admin.deleteDeliveryPerson, { id: Number(deliveryPersonMatch[1]) }));
+    }
+    if (path === "/api/admin/roles" && method === "GET") {
+      return jsonResponse(await client.query(api.admin.listAdminAssignments, {}));
+    }
+    if (path === "/api/admin/roles" && method === "POST") {
+      return jsonResponse(await client.mutation(api.admin.assignAdminRole, {
+        email: String(data.email || ""),
+        role: String(data.role || "") as "admin" | "super_admin",
+      }));
+    }
+    const adminActiveMatch = path.match(/^\/api\/admin\/roles\/([^/]+)\/active$/);
+    if (adminActiveMatch && method === "POST") {
+      return jsonResponse(await client.mutation(api.admin.setAdminActive, {
+        email: decodeURIComponent(adminActiveMatch[1]), active: Boolean(data.active),
+      }));
     }
     if (path === "/api/admin/menu" && method === "GET") {
       const result = await client.query(api.admin.listMenu, { page: Number(url.searchParams.get("page") || "1") });
@@ -448,12 +469,25 @@ async function handleApi(input: RequestInfo | URL, init?: RequestInit): Promise<
       const values = Object.fromEntries(Object.entries(data).map(([key, value]) => [key, String(value ?? "")]));
       return jsonResponse(await client.mutation(api.admin.saveContent, { values }));
     }
-    if (path === "/api/delivery/profile" && method === "GET") {
-      return jsonResponse(await client.mutation(api.delivery.ensureProfile, {}));
+    if (path === "/api/delivery/login" && method === "POST") {
+      const session = await client.mutation(api.delivery.login, {
+        name: String(data.name || ""), phone: String(data.phone || ""), password: String(data.password || ""),
+      });
+      sessionStorage.setItem("surenDeliveryToken", session.token);
+      return jsonResponse({ name: session.name, expiresAt: session.expiresAt });
+    }
+    if (path === "/api/delivery/logout" && method === "POST") {
+      const token = sessionStorage.getItem("surenDeliveryToken") || "";
+      try {
+        await client.mutation(api.delivery.revokeSession, { token });
+      } finally {
+        sessionStorage.removeItem("surenDeliveryToken");
+      }
+      return jsonResponse({ ok: true });
     }
     if (path === "/api/delivery/orders" && method === "GET") {
-      await client.mutation(api.delivery.ensureProfile, {});
-      return jsonResponse(await client.query(api.delivery.listOrders, {}));
+      const token = sessionStorage.getItem("surenDeliveryToken") || "";
+      return jsonResponse(await client.query(api.delivery.listOrders, { token }));
     }
     const deliveryOrderMatch = path.match(/^\/api\/delivery\/orders\/(\d+)(?:\/(assign|deliver))?$/);
     if (deliveryOrderMatch && deliveryOrderMatch[2] === "assign" && method === "POST") {
@@ -464,11 +498,13 @@ async function handleApi(input: RequestInfo | URL, init?: RequestInit): Promise<
     if (deliveryOrderMatch && deliveryOrderMatch[2] === "deliver" && method === "POST") {
       return jsonResponse(await client.mutation(api.delivery.markDelivered, {
         id: Number(deliveryOrderMatch[1]), codCollected: Boolean(data.cod_collected),
+        token: sessionStorage.getItem("surenDeliveryToken") || "",
       }));
     }
     if (deliveryOrderMatch && !deliveryOrderMatch[2] && method === "GET") {
-      await client.mutation(api.delivery.ensureProfile, {});
-      return jsonResponse(await client.query(api.delivery.getOrder, { id: Number(deliveryOrderMatch[1]) }));
+      return jsonResponse(await client.query(api.delivery.getOrder, {
+        id: Number(deliveryOrderMatch[1]), token: sessionStorage.getItem("surenDeliveryToken") || "",
+      }));
     }
     if (path === "/api/admin/orders" && method === "GET") {
       const status = url.searchParams.get("status") || undefined;
@@ -590,6 +626,49 @@ function attachRuntimeForms() {
       if (status) status.textContent = error instanceof Error ? error.message : "Administrator setup failed.";
     }
   });
+  const path = window.location.pathname.replace(/\/$/, "");
+  const isAdminPage = path === "/admin" || path === "/admin/login";
+  document.getElementById("admin-signout")?.addEventListener("click", async () => {
+    await clerk?.signOut();
+    window.location.reload();
+  });
+  if (isAdminPage) {
+    void (async () => {
+      await ready;
+      if (!clerk?.isSignedIn) {
+        if (path === "/admin") window.location.replace("/admin/login");
+        return;
+      }
+      try {
+        const client = await getClient();
+        const access = await client.mutation(api.admin.resolveMyAdmin, {});
+        document.body.dataset.adminRole = access.role;
+        const isSuperAdmin = access.role === "super_admin";
+        document.querySelectorAll<HTMLElement>("[data-super-admin-only]").forEach((element) => {
+          element.hidden = !isSuperAdmin;
+        });
+        const roleLabel = document.querySelector(".sb-role");
+        if (roleLabel) roleLabel.textContent = isSuperAdmin ? "Super Admin" : "Admin";
+        const adminName = document.querySelector(".sb-name");
+        if (adminName && access.email) adminName.textContent = access.email;
+        if (path === "/admin/login") window.location.replace("/admin");
+      } catch {
+        if (path === "/admin") window.location.replace("/admin/login");
+        else {
+          const panel = document.getElementById("admin-bootstrap-panel");
+          const widget = document.getElementById("clerk-auth-widget");
+          if (panel && clerk?.isSignedIn) {
+            panel.hidden = false;
+            if (widget) widget.hidden = true;
+          }
+          const signout = document.getElementById("admin-signout");
+          if (signout) signout.hidden = false;
+          const status = document.getElementById("admin-access-status");
+          if (status) status.textContent = "This Clerk account is not authorized for the admin dashboard.";
+        }
+      }
+    })();
+  }
 }
 
 if (document.readyState === "loading") window.addEventListener("DOMContentLoaded", attachRuntimeForms, { once: true });

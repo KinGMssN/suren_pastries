@@ -39,7 +39,6 @@ function renderDeliveryOrder(order) {
   customer.appendChild(phone);
   card.appendChild(customer);
 
-  deliveryText(card, 'div', 'dl-assigned', `Delivering: ${order.delivery_person || 'Delivery staff'}`);
   const address = document.createElement('div');
   address.className = 'dl-address';
   deliveryText(address, 'span', 'dl-address-id', `Address ID: ${order.delivery_address_id ?? '—'}`);
@@ -55,58 +54,73 @@ function renderDeliveryOrder(order) {
 
   deliveryText(card, 'div', 'dl-items', order.items.map(item => `${item.qty}× ${item.name}`).join(', '));
   deliveryText(card, 'div', 'dl-total', `₹${order.total} · ${order.channel === 'cod' ? 'Cash on delivery' : order.channel}`);
-  const link = deliveryText(card, 'a', 'dl-text-link', 'Order details');
-  link.href = `/delivery/order/${encodeURIComponent(order.id)}`;
-
-  const actions = document.createElement('div');
-  actions.className = 'dl-actions';
-  const button = deliveryText(actions, 'button', 'dl-btn dl-btn-deliver', 'Mark delivered');
-  button.type = 'button';
-  button.dataset.action = 'mark-delivered';
-  button.dataset.id = order.id;
-  button.dataset.cod = String(order.channel === 'cod');
-  card.appendChild(actions);
+  if (order.status === 'ready') {
+    const actions = document.createElement('div');
+    actions.className = 'dl-actions';
+    const button = deliveryText(actions, 'button', 'dl-btn dl-btn-deliver', 'Mark delivered');
+    button.type = 'button';
+    button.dataset.action = 'mark-delivered';
+    button.dataset.id = order.id;
+    button.dataset.cod = String(order.channel === 'cod');
+    card.appendChild(actions);
+  }
   return card;
 }
 
 async function loadDeliveryOrders() {
-  const auth = window.SUREN_AUTH;
-  const widget = document.getElementById('clerk-auth-widget');
   const work = document.getElementById('delivery-work');
+  const login = document.getElementById('delivery-panel-login');
   const list = document.getElementById('delivery-orders');
   const signout = document.getElementById('delivery-signout');
-  if (!auth?.isSignedIn()) {
-    work.hidden = true;
-    signout.hidden = true;
-    return;
-  }
-  signout.hidden = false;
+  const name = sessionStorage.getItem('surenDeliveryName') || 'Delivery partner';
   try {
     deliveryMessage('');
-    const profile = await responseJson(await fetch('/api/delivery/profile'));
-    if (!profile.active) {
-      widget.hidden = true;
-      work.hidden = true;
-      deliveryMessage('Your phone is verified. Ask the bakery administrator to activate your delivery account.');
-      return;
-    }
     const orders = await responseJson(await fetch('/api/delivery/orders'));
-    widget.hidden = true;
+    login.hidden = true;
     work.hidden = false;
-    document.getElementById('delivery-welcome').textContent = `Signed in as ${profile.name}`;
+    signout.hidden = false;
+    document.getElementById('delivery-welcome').textContent = `Signed in as ${name}`;
     list.replaceChildren();
     if (!orders.length) {
-      deliveryText(list, 'p', 'dl-empty', 'No orders assigned to you need delivery right now.');
+      deliveryText(list, 'p', 'dl-empty', 'No orders are assigned to you.');
     } else {
       orders.forEach(order => list.appendChild(renderDeliveryOrder(order)));
     }
   } catch (error) {
     work.hidden = true;
+    signout.hidden = true;
     const message = error instanceof Error ? error.message : 'Could not load assigned deliveries.';
-    if (/not on the delivery roster|another sign-in|verified phone/i.test(message)) widget.hidden = false;
+    if (/session is unavailable|authentication|required/i.test(message)) {
+      sessionStorage.removeItem('surenDeliveryToken');
+      sessionStorage.removeItem('surenDeliveryName');
+      login.hidden = false;
+      deliveryMessage('Your delivery session has expired. Please sign in again.');
+      return;
+    }
     deliveryMessage(message);
   }
 }
+
+document.getElementById('delivery-login-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  deliveryMessage('');
+  try {
+    const credentials = Object.fromEntries(new FormData(form));
+    const session = await responseJson(await fetch('/api/delivery/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(credentials),
+    }));
+    sessionStorage.setItem('surenDeliveryName', session.name);
+    form.reset();
+    await loadDeliveryOrders();
+  } catch {
+    deliveryMessage('Invalid name, mobile number, or password.');
+  } finally {
+    button.disabled = false;
+  }
+});
 
 async function markDelivered(orderId, isCod) {
   const codCollected = isCod ? confirm('Did you collect the cash payment for this order?') : false;
@@ -126,25 +140,40 @@ async function markDelivered(orderId, isCod) {
 document.addEventListener('click', async event => {
   const target = event.target;
   if (!(target instanceof Element)) return;
+  const passwordToggle = target.closest('[data-password-toggle]');
+  if (passwordToggle) {
+    const input = document.getElementById(passwordToggle.dataset.passwordToggle);
+    if (input instanceof HTMLInputElement) {
+      input.type = input.type === 'password' ? 'text' : 'password';
+      passwordToggle.textContent = input.type === 'password' ? 'Show' : 'Hide';
+    }
+    return;
+  }
   const button = target.closest('[data-action="mark-delivered"]');
   if (button) {
     await markDelivered(Number(button.dataset.id), button.dataset.cod === 'true');
     return;
   }
   if (target.closest('[data-action="delivery-logout"]')) {
-    await window.SUREN_AUTH?.clerk?.signOut();
-    document.getElementById('delivery-work').hidden = true;
-    document.getElementById('clerk-auth-widget').hidden = false;
-    document.getElementById('delivery-signout').hidden = true;
-    deliveryMessage('');
+    let logoutError = '';
+    try {
+      await responseJson(await fetch('/api/delivery/logout', { method: 'POST' }));
+    } catch {
+      logoutError = 'Could not revoke the delivery session. It will still expire automatically.';
+    } finally {
+      sessionStorage.removeItem('surenDeliveryName');
+      document.getElementById('delivery-work').hidden = true;
+      document.getElementById('delivery-panel-login').hidden = false;
+      document.getElementById('delivery-signout').hidden = true;
+      deliveryMessage(logoutError);
+    }
   }
 });
 
 (async () => {
   await window.SUREN_BRIDGE_READY;
-  await loadDeliveryOrders();
-  window.SUREN_AUTH?.clerk?.addListener(() => { loadDeliveryOrders(); });
+  if (sessionStorage.getItem('surenDeliveryToken')) await loadDeliveryOrders();
   window.setInterval(() => {
-    if (window.SUREN_AUTH?.isSignedIn()) loadDeliveryOrders();
+    if (sessionStorage.getItem('surenDeliveryToken')) void loadDeliveryOrders();
   }, 20000);
 })();

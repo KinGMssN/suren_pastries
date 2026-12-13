@@ -12,6 +12,7 @@ function setTab(name, el) {
   if (name === 'team') loadTeam();
   if (name === 'delivery') loadDeliveryStaff();
   if (name === 'content') loadContent();
+  if (name === 'admin-management') loadAdminRoles();
 }
 
 function toast(msg) {
@@ -86,6 +87,9 @@ document.addEventListener('click', (e) => {
     case 'edit-delivery-person': openEditDeliveryModal(decodeObj(el.dataset.item)); break;
     case 'toggle-delivery-person': toggleDeliveryPerson(id); break;
     case 'delete-delivery-person': deleteDeliveryPerson(id); break;
+    case 'reset-delivery-password': resetDeliveryPassword(id); break;
+    case 'assign-admin-role': assignAdminRole(); break;
+    case 'toggle-admin-active': toggleAdminActive(el.dataset.email, el.dataset.active === 'true'); break;
     case 'save-content': saveContent(); break;
     case 'order-decision': updateOrderStatus(id, el.dataset.status, el.dataset.customCake === 'true'); break;
     case 'view-cake-reference': viewCakeReference(id, el.dataset.orderNumber); break;
@@ -227,7 +231,7 @@ async function loadOrders(loadNextPage = false) {
     const orders = await orderResponse.json().catch(() => ({}));
     if (!orderResponse.ok) throw new Error(orders.error || 'Could not load orders');
     orderHasMore = orderResponse.headers.get('X-Has-More') === 'true';
-    const activeDeliveryPeople = deliveryPeople.filter(person => person.active);
+    const activeDeliveryPeople = deliveryPeople.filter(person => person.active && person.registered);
     if (!orders.length) {
       if (!loadNextPage) {
         body.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:24px">No orders found</td></tr>`;
@@ -836,14 +840,16 @@ async function loadDeliveryStaff() {
         <div class="me-card-top">
           <div class="me-emoji">🚴</div>
           <div class="me-info">
-            <div class="me-name">${escapeHtml(p.name)} ${!p.registered ? '<span style="color:var(--muted);font-weight:400">(registration pending)</span>' : p.active ? '' : '<span style="color:var(--muted);font-weight:400">(inactive)</span>'}</div>
+            <div class="me-name">${escapeHtml(p.name)} ${!p.registered ? '<span style="color:var(--muted);font-weight:400">(password setup needed)</span>' : p.active ? '' : '<span style="color:var(--muted);font-weight:400">(inactive)</span>'}</div>
             <div class="me-cat">${escapeHtml(p.phone || 'No phone on file')}</div>
           </div>
         </div>
         <div class="me-actions">
+          ${document.body.dataset.adminRole === 'super_admin' ? `
           <button class="me-btn" data-action="edit-delivery-person" data-item="${encodeObj(p)}">Edit</button>
-          <button class="me-btn" data-action="toggle-delivery-person" data-id="${p.id}" ${!p.registered ? 'disabled title="Registration must be completed first"' : ''}>${p.active ? 'Deactivate' : 'Activate'}</button>
-          <button class="me-btn me-del" data-action="delete-delivery-person" data-id="${p.id}">Delete</button>
+          <button class="me-btn" data-action="reset-delivery-password" data-id="${p.id}">Reset password</button>
+          <button class="me-btn" data-action="toggle-delivery-person" data-id="${p.id}">${p.active ? 'Deactivate' : 'Activate'}</button>
+          <button class="me-btn me-del" data-action="delete-delivery-person" data-id="${p.id}">Delete</button>` : ''}
         </div>
       </div>
     `).join('');
@@ -855,7 +861,8 @@ async function loadDeliveryStaff() {
 function showDeliveryModal() {
   editingDeliveryId = null;
   document.getElementById('delivery-modal-title').textContent = 'Add delivery person';
-  ['id', 'name', 'phone'].forEach(f => document.getElementById('dp-' + f).value = '');
+  ['id', 'name', 'phone', 'password'].forEach(f => document.getElementById('dp-' + f).value = '');
+  document.getElementById('dp-password').required = true;
   document.getElementById('deliveryModal').classList.add('show');
 }
 function openEditDeliveryModal(person) {
@@ -864,6 +871,8 @@ function openEditDeliveryModal(person) {
   document.getElementById('dp-id').value = person.id;
   document.getElementById('dp-name').value = person.name;
   document.getElementById('dp-phone').value = person.phone || '';
+  document.getElementById('dp-password').value = '';
+  document.getElementById('dp-password').required = false;
   document.getElementById('deliveryModal').classList.add('show');
 }
 function hideDeliveryModal() { document.getElementById('deliveryModal').classList.remove('show'); }
@@ -873,6 +882,8 @@ async function submitDeliveryPerson() {
     name: document.getElementById('dp-name').value.trim(),
     phone: document.getElementById('dp-phone').value.trim(),
   };
+  const password = document.getElementById('dp-password').value;
+  if (password) payload.password = password;
   if (!payload.name) { toast('Name is required'); return; }
   try {
     if (editingDeliveryId) {
@@ -895,7 +906,64 @@ async function deleteDeliveryPerson(id) {
   try { await api(`/delivery-people/${id}`, { method: 'DELETE' }); toast('Delivery person removed'); loadDeliveryStaff(); }
   catch (err) { toast(err.message); }
 }
+async function resetDeliveryPassword(id) {
+  const password = prompt('Enter a new password with at least 12 characters:');
+  if (password === null) return;
+  try {
+    await api(`/delivery-people/${id}/password`, { method: 'POST', body: JSON.stringify({ password }) });
+    toast('Delivery password reset');
+  } catch (err) { toast(err.message); }
+}
 document.getElementById('deliveryModal').addEventListener('click', e => { if (e.target === document.getElementById('deliveryModal')) hideDeliveryModal(); });
+
+async function loadAdminRoles() {
+  const grid = document.getElementById('admin-roles-grid');
+  grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--muted)">Loading…</div>';
+  try {
+    const roles = await api('/roles');
+    if (!roles.length) {
+      grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--muted)">No role assignments found.</div>';
+      return;
+    }
+    grid.innerHTML = roles.map(account => `
+      <div class="me-card">
+        <div class="me-info">
+          <div class="me-name">${escapeHtml(account.email)} ${account.hasClerkUser ? '' : '<span style="color:var(--muted);font-weight:400">(awaiting Clerk sign-in)</span>'}</div>
+          <div class="me-cat">${account.role === 'super_admin' ? 'Super Admin' : 'Admin'} · ${account.active ? 'Active' : 'Inactive'}</div>
+        </div>
+        <div class="me-actions">
+          <button class="me-btn" data-action="toggle-admin-active" data-email="${escapeHtml(account.email)}" data-active="${account.active}">${account.active ? 'Deactivate' : 'Activate'}</button>
+        </div>
+      </div>
+    `).join('');
+  } catch (err) {
+    grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--muted)">Could not load administrators.</div>';
+    toast(err.message || 'Could not load administrators.');
+  }
+}
+
+async function assignAdminRole() {
+  const email = document.getElementById('admin-role-email').value.trim();
+  const role = document.getElementById('admin-role-select').value;
+  if (!email) { toast('Enter an email address'); return; }
+  try {
+    await api('/roles', { method: 'POST', body: JSON.stringify({ email, role }) });
+    document.getElementById('admin-role-email').value = '';
+    toast('Administrator role saved');
+    await loadAdminRoles();
+  } catch (err) { toast(err.message || 'Could not assign the administrator role'); }
+}
+
+async function toggleAdminActive(email, active) {
+  if (!confirm(`${active ? 'Deactivate' : 'Activate'} ${email}?`)) return;
+  try {
+    await api(`/roles/${encodeURIComponent(email)}/active`, {
+      method: 'POST', body: JSON.stringify({ active: !active }),
+    });
+    toast(`Administrator ${active ? 'deactivated' : 'activated'}`);
+    await loadAdminRoles();
+  } catch (err) { toast(err.message || 'Could not update administrator access'); }
+}
 
 // ───────────────────────── site content ─────────────────────────
 const CONTENT_FIELDS = [
@@ -924,18 +992,4 @@ async function saveContent() {
   } catch (err) { toast(err.message); }
 }
 
-function escapeHtml(value) {
-  return String(value ?? '').replace(/[&<>"']/g, char => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;',
-  })[char]);
-}
-
-if (document.body.dataset.adminRole === 'menu_admin') {
-  loadMenuEditor();
-} else {
-  loadDashboard();
-}
+loadDashboard();

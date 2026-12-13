@@ -16,15 +16,18 @@
     </div>
     <div class="sb-nav">
       <div class="sb-section">Main</div>
-      {% if not current_user.is_menu_admin %}<button class="sb-link active" data-tab="dashboard" data-action="set-tab"><span class="sb-icon">📊</span>Dashboard</button>
-      <button class="sb-link" data-tab="orders" data-action="set-tab"><span class="sb-icon">📋</span>Orders</button>{% endif %}
-      <button class="sb-link{% if current_user.is_menu_admin %} active{% endif %}" data-tab="menu" data-action="set-tab"><span class="sb-icon">🍽️</span>Menu</button>
+      <button class="sb-link active" data-tab="dashboard" data-action="set-tab"><span class="sb-icon">📊</span>Dashboard</button>
+      <button class="sb-link" data-tab="orders" data-action="set-tab"><span class="sb-icon">📋</span>Orders</button>
+      <button class="sb-link" data-tab="menu" data-action="set-tab"><span class="sb-icon">🍽️</span>Menu</button>
       {% if not current_user.is_menu_admin %}
       <div class="sb-section">Settings</div>
-      <button class="sb-link" data-tab="offers" data-action="set-tab"><span class="sb-icon">🎉</span>Offers</button>
-      <button class="sb-link" data-tab="team" data-action="set-tab"><span class="sb-icon">👥</span>Team</button>
+      {% endif %}
       <button class="sb-link" data-tab="delivery" data-action="set-tab"><span class="sb-icon">🚚</span>Delivery Staff</button>
-      <button class="sb-link" data-tab="content" data-action="set-tab"><span class="sb-icon">📝</span>Content</button>
+      <button class="sb-link" data-tab="offers" data-action="set-tab" data-super-admin-only><span class="sb-icon">🎉</span>Offers</button>
+      <button class="sb-link" data-tab="team" data-action="set-tab" data-super-admin-only><span class="sb-icon">👥</span>Team</button>
+      <button class="sb-link" data-tab="content" data-action="set-tab" data-super-admin-only><span class="sb-icon">📝</span>Content</button>
+      <button class="sb-link" data-tab="admin-management" data-action="set-tab" data-super-admin-only><span class="sb-icon">🔐</span>Admin Management</button>
+      {% if not current_user.is_menu_admin %}
       {% if not static_pages_build %}<button class="sb-link" data-tab="deleted-records" data-action="set-tab"><span class="sb-icon">🗄️</span>Deleted records</button>{% endif %}
       {% endif %}
       <a class="sb-link" href="{{ url_for('main.home') }}"><span class="sb-icon">🌐</span>View site</a>
@@ -32,7 +35,7 @@
     <div class="sb-bottom">
       <div class="sb-user">
         <div class="sb-avatar">👨‍💼</div>
-        <div><div class="sb-name">{{ 'Administrator' if static_pages_build else current_user.username }}</div><div class="sb-role">{{ 'Menu admin' if current_user.is_menu_admin else 'Super admin' }}</div></div>
+        <div><div class="sb-name">{{ 'Administrator' if static_pages_build else current_user.username }}</div><div class="sb-role">{{ 'Admin' if current_user.is_menu_admin else 'Super admin' }}</div></div>
       </div>
       {% if static_pages_build %}
       <button class="sb-link" style="margin-top:4px;display:flex" type="button" data-action="admin-logout"><span class="sb-icon">🚪</span>Logout</button>
@@ -45,7 +48,7 @@
   <div class="main">
 
     <!-- DASHBOARD -->
-    {% if not current_user.is_menu_admin %}<div class="tab-content active" id="tab-dashboard">
+    <div class="tab-content active" id="tab-dashboard">
       <div class="top-bar">
         <div class="page-title">Dashboard</div>
         <div class="top-actions">
@@ -99,10 +102,10 @@
           <button class="btn-sm btn-outline" id="orders-load-more" data-action="load-more-orders" hidden>Load more orders</button>
         </div>
       </div>
-    </div>{% endif %}
+    </div>
 
     <!-- ORDERS TAB -->
-    {% if not current_user.is_menu_admin %}<div class="tab-content" id="tab-orders">
+    <div class="tab-content" id="tab-orders">
       <div class="top-bar">
         <div class="page-title">All orders</div>
         <div class="top-actions">
@@ -134,10 +137,10 @@
         </table>
         </div>
       </div>
-    </div>{% endif %}
+    </div>
 
     <!-- MENU TAB -->
-    <div class="tab-content{% if current_user.is_menu_admin %} active{% endif %}" id="tab-menu">
+    <div class="tab-content" id="tab-menu">
       <div class="top-bar">
         <div class="page-title">Menu editor</div>
         <div class="top-actions">
@@ -153,7 +156,7 @@
     </div>
 
     <!-- OFFERS TAB -->
-    {% if not current_user.is_menu_admin %}<div class="tab-content" id="tab-offers">
+    {% if not current_user.is_menu_admin %}<div class="tab-content" id="tab-offers" data-super-admin-only>
       <div class="top-bar"><div class="page-title">Offers & Promotions</div><button class="btn-sm btn-primary" data-action="show-coupon-modal">+ New offer</button></div>
       <div class="table-card">
         <div class="tc-head"><div class="tc-title">Current offers</div></div>
@@ -167,20 +170,20 @@
     </div>{% endif %}
 
     <!-- CONTENT TAB -->
-    {% if not current_user.is_menu_admin %}<div class="tab-content" id="tab-team">
+    {% if not current_user.is_menu_admin %}<div class="tab-content" id="tab-team" data-super-admin-only>
       <div class="top-bar"><div class="page-title">Team & Chefs</div><button class="btn-sm btn-primary" data-action="show-team-modal">+ Add team member</button></div>
       <div class="menu-editor-grid" id="team-editor-grid"><div style="grid-column:1/-1;text-align:center;padding:40px;color:var(--muted)">Loading…</div></div>
     </div>{% endif %}
 
-    {% if not current_user.is_menu_admin %}<div class="tab-content" id="tab-delivery">
+    <div class="tab-content" id="tab-delivery">
       <div class="top-bar">
         <div class="page-title">Delivery partners</div>
-        <button class="btn-sm btn-primary" data-action="show-delivery-modal">+ Add partner</button>
+        <button class="btn-sm btn-primary" data-action="show-delivery-modal" data-super-admin-only>+ Add partner</button>
       </div>
       <div class="menu-editor-grid" id="delivery-editor-grid"><div style="grid-column:1/-1;text-align:center;padding:40px;color:var(--muted)">Loading…</div></div>
-    </div>{% endif %}
+    </div>
 
-    {% if not current_user.is_menu_admin %}<div class="tab-content" id="tab-content">
+    {% if not current_user.is_menu_admin %}<div class="tab-content" id="tab-content" data-super-admin-only>
       <div class="top-bar"><div class="page-title">Site content</div><button class="btn-sm btn-primary" data-action="save-content">Save changes</button></div>
       <div style="display:grid;gap:16px">
         <div class="chart-card">
@@ -234,6 +237,19 @@
     {% endif %}
 
   </div>
+  </div>{% endif %}
+
+  {% if not current_user.is_menu_admin %}<div class="tab-content" id="tab-admin-management" data-super-admin-only>
+    <div class="top-bar"><div class="page-title">Admin Management</div></div>
+    <div class="chart-card" style="margin-bottom:16px">
+      <div class="cc-title" style="margin-bottom:12px">Assign an administrator role</div>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label" for="admin-role-email">Clerk account email</label><input class="form-input" id="admin-role-email" type="email" autocomplete="email" required/></div>
+        <div class="form-group"><label class="form-label" for="admin-role-select">Role</label><select class="form-input" id="admin-role-select"><option value="admin">Admin</option><option value="super_admin">Super Admin</option></select></div>
+      </div>
+      <button class="btn-sm btn-primary" type="button" data-action="assign-admin-role">Assign role</button>
+    </div>
+    <div class="menu-editor-grid" id="admin-roles-grid"></div>
   </div>{% endif %}
 
 <!-- ADD / EDIT MENU ITEM MODAL -->
@@ -350,7 +366,7 @@
     <input type="hidden" id="dp-id"/>
     <div class="form-group"><label class="form-label">Name</label><input class="form-input" id="dp-name" placeholder="e.g. Suresh"/></div>
     <div class="form-group"><label class="form-label">Phone</label><input class="form-input" id="dp-phone" placeholder="10-digit mobile number"/></div>
-    <p class="form-hint">Delivery partners set their own password after verifying this phone number by SMS.</p>
+    <div class="form-group"><label class="form-label" for="dp-password">Temporary password (minimum 12 characters)</label><input class="form-input" id="dp-password" type="password" autocomplete="new-password" minlength="12"/></div>
     <div class="modal-footer">
       <button class="btn-sm btn-outline" data-action="hide-delivery-modal">Cancel</button>
       <button class="btn-sm btn-primary" data-action="submit-delivery-person">Save</button>

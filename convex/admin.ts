@@ -3,8 +3,9 @@ import { paginationOptsValidator } from "convex/server";
 import { action, internalMutation, mutation, query } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { QueryCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { requireAdmin, requireIdentity } from "./authz";
+import { hashPassword } from "./passwords";
 
 const orderStatus = v.union(
   v.literal("pending"), v.literal("accepted"), v.literal("preparing"),
@@ -73,7 +74,7 @@ async function orderPayload(ctx: QueryCtx, order: Doc<"orders">) {
 export const stats = query({
   args: {},
   handler: async (ctx) => {
-    const { identity } = await requireAdmin(ctx);
+    const { identity } = await requireAdmin(ctx, ["super_admin", "menu_admin"]);
     const orders = await ctx.db.query("orders").order("desc").take(5000);
     const menuItems = await ctx.db.query("menuItems").take(500);
     const pending = orders.filter((order) => order.status === "pending").length;
@@ -102,7 +103,7 @@ export const stats = query({
 export const recordDashboardExport = mutation({
   args: {},
   handler: async (ctx) => {
-    const { identity, admin } = await requireAdmin(ctx);
+    const { identity, admin } = await requireAdmin(ctx, ["super_admin", "menu_admin"]);
     const now = Date.now();
     await ctx.db.insert("dashboardExportLogs", {
       adminSubject: identity.subject, exportType: "dashboard-json", createdAt: now,
@@ -118,7 +119,7 @@ export const recordDashboardExport = mutation({
 export const exportOrdersPage = query({
   args: { paginationOpts: paginationOptsValidator },
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    await requireAdmin(ctx, ["super_admin", "menu_admin"]);
     const page = await ctx.db.query("orders").order("desc").paginate(args.paginationOpts);
     const rows = await Promise.all(page.page.map(async (order) => {
       const items = await ctx.db.query("orderItems").withIndex("by_order", (q) => q.eq("orderId", order._id)).take(50);
@@ -144,7 +145,7 @@ export const exportOrdersPage = query({
 export const listOrders = query({
   args: { page: v.number(), status: v.optional(orderStatus) },
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    await requireAdmin(ctx, ["super_admin", "menu_admin"]);
     const page = Math.max(1, Math.min(200, Math.floor(args.page)));
     const limit = Math.min(page * 50 + 1, 10000);
     const rows = args.status
@@ -215,14 +216,16 @@ export const listMenu = query({
 export const listDeliveryPeople = query({
   args: {},
   handler: async (ctx) => {
-    await requireAdmin(ctx);
+    const { admin } = await requireAdmin(ctx, ["super_admin", "menu_admin"]);
     const people = await ctx.db.query("deliveryPeople").take(200);
-    return people.map((person) => ({
+    return people.filter((person) =>
+      admin.role === "super_admin" || (person.active && person.passwordHash && person.passwordSalt),
+    ).map((person) => ({
       id: person.legacyId || 0,
       name: person.name,
       phone: person.phone,
       active: person.active,
-      registered: Boolean(person.authSubject),
+      registered: Boolean(person.passwordHash && person.passwordSalt),
     }));
   },
 });
@@ -233,30 +236,46 @@ function normalizeDeliveryPhone(value: string) {
   return /^\d{10}$/.test(digits) ? digits : null;
 }
 
+async function revokeDeliverySessions(
+  ctx: MutationCtx,
+  deliveryPersonId: Id<"deliveryPeople">,
+  now: number,
+) {
+  const sessions = await ctx.db.query("deliverySessions")
+    .withIndex("by_deliveryPerson_active", (q) => q.eq("deliveryPersonId", deliveryPersonId).eq("active", true)).take(1000);
+  for (const session of sessions) {
+    await ctx.db.patch(session._id, { active: false, revokedAt: now });
+  }
+}
+
 export const saveDeliveryPerson = mutation({
-  args: { id: v.optional(v.number()), name: v.string(), phone: v.string() },
+  args: { id: v.optional(v.number()), name: v.string(), phone: v.string(), password: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const { identity, admin } = await requireAdmin(ctx);
     const name = args.name.trim();
     const phone = normalizeDeliveryPhone(args.phone);
-    if (!name || name.length > 120 || !phone) throw new ConvexError("Name and a valid 10-digit phone number are required.");
+    if (!name || name.length > 120 || !phone ||
+      (args.password !== undefined && (args.password.length < 12 || args.password.length > 128)) ||
+      (!args.id && !args.password)) {
+      throw new ConvexError("Enter a name, valid 10-digit mobile number, and a password of at least 12 characters.");
+    }
     const existing = args.id === undefined ? null : await ctx.db.query("deliveryPeople")
       .withIndex("by_legacyId", (q) => q.eq("legacyId", args.id!)).unique();
     if (args.id !== undefined && !existing) throw new ConvexError("Delivery person not found.");
     const duplicatePhone = await ctx.db.query("deliveryPeople").withIndex("by_phone", (q) => q.eq("phone", phone)).unique();
     if (duplicatePhone && duplicatePhone._id !== existing?._id) throw new ConvexError("A delivery person with that phone number already exists.");
-    const duplicateName = (await ctx.db.query("deliveryPeople").take(200)).find((person) =>
-      person._id !== existing?._id && person.name.toLocaleLowerCase() === name.toLocaleLowerCase());
-    if (duplicateName) throw new ConvexError("A delivery person with that name already exists.");
+    const password = args.password ? await hashPassword(args.password) : undefined;
     if (existing) {
       const phoneChanged = existing.phone !== phone;
       await ctx.db.patch(existing._id, {
         name, phone,
-        ...(phoneChanged ? { authSubject: undefined, phoneVerified: false, active: false } : {}),
+        ...(password ? { passwordHash: password.hash, passwordSalt: password.salt } : {}),
       });
+      if (phoneChanged || password) await revokeDeliverySessions(ctx, existing._id, Date.now());
     } else {
       await ctx.db.insert("deliveryPeople", {
-        legacyId: newLegacyId(), name, phone, active: false, phoneVerified: false, createdAt: Date.now(),
+        legacyId: newLegacyId(), name, phone, active: true, phoneVerified: false,
+        passwordHash: password?.hash, passwordSalt: password?.salt, createdAt: Date.now(),
       });
     }
     await ctx.db.insert("auditLogs", {
@@ -274,15 +293,35 @@ export const toggleDeliveryPerson = mutation({
     const { identity, admin } = await requireAdmin(ctx);
     const person = await ctx.db.query("deliveryPeople").withIndex("by_legacyId", (q) => q.eq("legacyId", args.id)).unique();
     if (!person) throw new ConvexError("Delivery person not found.");
-    if (!person.active && (!person.authSubject || !person.phoneVerified)) {
-      throw new ConvexError("This delivery partner must sign in with their verified phone before activation.");
-    }
     await ctx.db.patch(person._id, { active: !person.active });
+    if (person.active) await revokeDeliverySessions(ctx, person._id, Date.now());
     await ctx.db.insert("auditLogs", {
       actorSubject: identity.subject, actorRole: admin.role, action: "delivery-person.toggle",
       resourceType: "deliveryPerson", outcome: String(!person.active), createdAt: Date.now(),
     });
     return { ok: true, active: !person.active };
+  },
+});
+
+export const resetDeliveryPassword = mutation({
+  args: { id: v.number(), password: v.string() },
+  handler: async (ctx, args) => {
+    const { identity, admin } = await requireAdmin(ctx);
+    if (args.password.length < 12 || args.password.length > 128) {
+      throw new ConvexError("Use a password between 12 and 128 characters.");
+    }
+    const person = await ctx.db.query("deliveryPeople")
+      .withIndex("by_legacyId", (q) => q.eq("legacyId", args.id)).unique();
+    if (!person) throw new ConvexError("Delivery person not found.");
+    const password = await hashPassword(args.password);
+    const now = Date.now();
+    await ctx.db.patch(person._id, { passwordHash: password.hash, passwordSalt: password.salt });
+    await revokeDeliverySessions(ctx, person._id, now);
+    await ctx.db.insert("auditLogs", {
+      actorSubject: identity.subject, actorRole: admin.role, action: "delivery-person.password.reset",
+      resourceType: "deliveryPerson", resourceId: String(args.id), outcome: "success", createdAt: now,
+    });
+    return { ok: true };
   },
 });
 
@@ -299,6 +338,7 @@ export const deleteDeliveryPerson = mutation({
     const assigned = await ctx.db.query("orders").withIndex("by_deliveryPerson_status", (q) => q.eq("deliveryPersonId", person._id)).take(1001);
     if (assigned.length > 1000) throw new ConvexError("This partner has many historical orders. Deactivate the roster entry instead of removing it.");
     for (const order of assigned) await ctx.db.patch(order._id, { deliveryPersonId: undefined });
+    await revokeDeliverySessions(ctx, person._id, Date.now());
     await ctx.db.delete(person._id);
     await ctx.db.insert("auditLogs", {
       actorSubject: identity.subject, actorRole: admin.role, action: "delivery-person.delete",
@@ -311,7 +351,7 @@ export const deleteDeliveryPerson = mutation({
 export const assignDeliveryPerson = mutation({
   args: { orderId: v.number(), deliveryPersonId: v.number() },
   handler: async (ctx, args) => {
-    const { identity, admin } = await requireAdmin(ctx);
+    const { identity, admin } = await requireAdmin(ctx, ["super_admin", "menu_admin"]);
     const order = await ctx.db.query("orders").withIndex("by_legacyId", (q) => q.eq("legacyId", args.orderId)).unique();
     const person = await ctx.db.query("deliveryPeople").withIndex("by_legacyId", (q) => q.eq("legacyId", args.deliveryPersonId)).unique();
     if (!order || !person) throw new ConvexError("Order or delivery person not found.");
@@ -319,6 +359,7 @@ export const assignDeliveryPerson = mutation({
     if (order.channel === "online" && order.paymentStatus !== "paid") throw new ConvexError("Payment must be verified before assigning this order.");
     if (order.status !== "ready") throw new ConvexError("Only ready orders can be assigned.");
     if (!person.active) throw new ConvexError("Select an active delivery person.");
+    if (!person.passwordHash || !person.passwordSalt) throw new ConvexError("Set a delivery password before assigning this account.");
     await ctx.db.patch(order._id, { deliveryPersonId: person._id, updatedAt: Date.now() });
     await ctx.db.insert("auditLogs", {
       actorSubject: identity.subject, actorRole: admin.role, action: "order.delivery.assign",
@@ -554,7 +595,7 @@ export const deleteAddon = mutation({
 export const updateOrderStatus = mutation({
   args: { id: v.number(), status: orderStatus, quote_total: v.optional(v.number()), cod_collected: v.optional(v.boolean()) },
   handler: async (ctx, args) => {
-    const { identity, admin } = await requireAdmin(ctx);
+    const { identity, admin } = await requireAdmin(ctx, ["super_admin", "menu_admin"]);
     const order = await ctx.db.query("orders").withIndex("by_legacyId", (q) => q.eq("legacyId", args.id)).unique();
     if (!order) throw new ConvexError("Order not found.");
     const current = order.status;
@@ -742,16 +783,24 @@ function constantTimeEqual(left: string, right: string) {
 }
 
 export const finishAdminBootstrap = internalMutation({
-  args: { authSubject: v.string(), username: v.string() },
+  args: { authSubject: v.string(), username: v.string(), email: v.string() },
   handler: async (ctx, args) => {
-    const admins = await ctx.db.query("admins").take(1);
-    if (admins.length) throw new ConvexError("An administrator is already configured.");
+    const [admins, assignments] = await Promise.all([
+      ctx.db.query("admins").take(1),
+      ctx.db.query("adminRoleAssignments").take(1),
+    ]);
+    if (admins.length || assignments.length) throw new ConvexError("An administrator is already configured.");
+    const now = Date.now();
     await ctx.db.insert("admins", {
       authSubject: args.authSubject,
       username: args.username.slice(0, 80),
       role: "super_admin",
       active: true,
-      createdAt: Date.now(),
+      createdAt: now,
+    });
+    await ctx.db.insert("adminRoleAssignments", {
+      email: args.email, authSubject: args.authSubject, role: "super_admin", active: true,
+      createdAt: now, updatedAt: now,
     });
     return { ok: true };
   },
@@ -764,9 +813,131 @@ export const bootstrapMyAdmin = action({
     if (!identity?.subject) throw new ConvexError("Sign in before enabling administrator access.");
     const expected = process.env.INITIAL_ADMIN_SETUP_TOKEN || "";
     if (!expected || !constantTimeEqual(expected, args.bootstrapToken)) throw new ConvexError("The one-time administrator setup token is invalid.");
+    const claims = identity as typeof identity & { email?: string };
+    const email = claims.email?.trim().toLowerCase() || "";
+    const allowedEmail = process.env.INITIAL_ADMIN_EMAIL?.trim().toLowerCase() || "";
+    if (!email || !allowedEmail || email !== allowedEmail) {
+      throw new ConvexError("This Clerk account is not authorized for the initial administrator setup.");
+    }
     await ctx.runMutation(internal.admin.finishAdminBootstrap, {
       authSubject: identity.subject,
       username: (identity.name || identity.subject).slice(0, 80),
+      email,
+    });
+    return { ok: true };
+  },
+});
+
+function normalizeAdminEmail(value: string) {
+  const email = value.trim().toLowerCase();
+  return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null;
+}
+
+export const resolveMyAdmin = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const identity = await requireIdentity(ctx);
+    const bySubject = await ctx.db.query("adminRoleAssignments")
+      .withIndex("by_authSubject", (q) => q.eq("authSubject", identity.subject)).unique();
+    if (bySubject) {
+      if (!bySubject.active) throw new ConvexError("Administrator access is unavailable.");
+      return { role: bySubject.role, email: bySubject.email };
+    }
+
+    const email = normalizeAdminEmail((identity as typeof identity & { email?: string }).email || "");
+    const assignment = email
+      ? await ctx.db.query("adminRoleAssignments").withIndex("by_email", (q) => q.eq("email", email)).unique()
+      : null;
+    if (assignment) {
+      if (!assignment.active || (assignment.authSubject && assignment.authSubject !== identity.subject)) {
+        throw new ConvexError("Administrator access is unavailable.");
+      }
+      await ctx.db.patch(assignment._id, { authSubject: identity.subject, updatedAt: Date.now() });
+      return { role: assignment.role, email: assignment.email };
+    }
+
+    const legacy = await ctx.db.query("admins")
+      .withIndex("by_authSubject", (q) => q.eq("authSubject", identity.subject)).unique();
+    if (!legacy?.active) throw new ConvexError("Administrator access is unavailable.");
+    if (email) {
+      const now = Date.now();
+      await ctx.db.insert("adminRoleAssignments", {
+        email, authSubject: identity.subject, role: legacy.role, active: true, createdAt: now, updatedAt: now,
+      });
+    }
+    return { role: legacy.role, email: email || "" };
+  },
+});
+
+export const listAdminAssignments = query({
+  args: {},
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    const rows = await ctx.db.query("adminRoleAssignments").take(500);
+    return rows.sort((a, b) => a.email.localeCompare(b.email)).map((row) => ({
+      email: row.email,
+      role: row.role === "menu_admin" ? "admin" : row.role,
+      active: row.active,
+      hasClerkUser: Boolean(row.authSubject),
+    }));
+  },
+});
+
+export const assignAdminRole = mutation({
+  args: { email: v.string(), role: v.union(v.literal("super_admin"), v.literal("admin")) },
+  handler: async (ctx, args) => {
+    const { identity, admin } = await requireAdmin(ctx);
+    const email = normalizeAdminEmail(args.email);
+    if (!email) throw new ConvexError("Enter a valid email address.");
+    const existing = await ctx.db.query("adminRoleAssignments")
+      .withIndex("by_email", (q) => q.eq("email", email)).unique();
+    const role = args.role === "admin" ? "menu_admin" : "super_admin";
+    if (existing?.role === "super_admin" && role !== "super_admin" && existing.active) {
+      const activeSupers = (await ctx.db.query("adminRoleAssignments").take(500))
+        .filter((row) => row.active && row.role === "super_admin");
+      const legacySupers = (await ctx.db.query("admins").take(500))
+        .filter((row) => row.active && row.role === "super_admin" && row.authSubject !== existing.authSubject);
+      if (activeSupers.length + legacySupers.length <= 1) {
+        throw new ConvexError("At least one active Super Admin must remain.");
+      }
+    }
+    const now = Date.now();
+    if (existing) {
+      await ctx.db.patch(existing._id, { role, active: true, updatedAt: now });
+    } else {
+      await ctx.db.insert("adminRoleAssignments", { email, role, active: true, createdAt: now, updatedAt: now });
+    }
+    await ctx.db.insert("auditLogs", {
+      actorSubject: identity.subject, actorRole: admin.role, action: "admin.role.assign",
+      resourceType: "admin", resourceId: email, outcome: args.role, createdAt: now,
+    });
+    return { ok: true };
+  },
+});
+
+export const setAdminActive = mutation({
+  args: { email: v.string(), active: v.boolean() },
+  handler: async (ctx, args) => {
+    const { identity, admin } = await requireAdmin(ctx);
+    const email = normalizeAdminEmail(args.email);
+    if (!email) throw new ConvexError("Enter a valid email address.");
+    const assignment = await ctx.db.query("adminRoleAssignments")
+      .withIndex("by_email", (q) => q.eq("email", email)).unique();
+    if (!assignment) throw new ConvexError("Administrator account not found.");
+    if (!args.active && assignment.active && assignment.role === "super_admin") {
+      const activeSupers = (await ctx.db.query("adminRoleAssignments").take(500))
+        .filter((row) => row.active && row.role === "super_admin");
+      const legacySupers = (await ctx.db.query("admins").take(500))
+        .filter((row) => row.active && row.role === "super_admin" && row.authSubject !== assignment.authSubject);
+      if (activeSupers.length + legacySupers.length <= 1) {
+        throw new ConvexError("At least one active Super Admin must remain.");
+      }
+    }
+    const now = Date.now();
+    await ctx.db.patch(assignment._id, { active: args.active, updatedAt: now });
+    await ctx.db.insert("auditLogs", {
+      actorSubject: identity.subject, actorRole: admin.role, action: "admin.account.toggle",
+      resourceType: "admin", resourceId: email, outcome: String(args.active), createdAt: now,
     });
     return { ok: true };
   },

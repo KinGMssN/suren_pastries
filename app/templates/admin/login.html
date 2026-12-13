@@ -13,8 +13,10 @@
 
     {% if static_pages_build %}
     <div id="clerk-auth-widget" aria-live="polite"></div>
+    <p id="admin-access-status" class="acct-note" role="status" aria-live="polite"></p>
+    <button id="admin-signout" class="login-btn" type="button" data-action="admin-signout" hidden>Sign out and switch account</button>
     <section id="admin-bootstrap-panel" hidden style="text-align:left;margin-top:18px">
-      <p class="acct-note">First-time staging setup: enter the one-time token configured in Convex, then this signed-in account becomes the initial super admin.</p>
+      <p class="acct-note">Initial setup is restricted to the email address configured for the staging Super Admin. Enter the one-time token set in Convex.</p>
       <form id="admin-bootstrap-form">
         <label class="acct-label" for="admin-bootstrap-token">One-time setup token</label>
         <input class="login-input" id="admin-bootstrap-token" type="password" autocomplete="off" required/>

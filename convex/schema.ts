@@ -60,6 +60,17 @@ export default defineSchema({
     .index("by_authSubject", ["authSubject"])
     .index("by_username", ["username"]),
 
+  adminRoleAssignments: defineTable({
+    email: v.string(),
+    authSubject: v.optional(v.string()),
+    role: v.union(v.literal("super_admin"), v.literal("menu_admin")),
+    active: v.boolean(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_email", ["email"])
+    .index("by_authSubject", ["authSubject"]),
+
   deliveryPeople: defineTable({
     authSubject: v.optional(v.string()),
     legacyId: v.optional(v.number()),
@@ -67,11 +78,26 @@ export default defineSchema({
     phone: v.string(),
     active: v.boolean(),
     phoneVerified: v.boolean(),
+    passwordHash: v.optional(v.string()),
+    passwordSalt: v.optional(v.string()),
     createdAt: v.number(),
   })
     .index("by_authSubject", ["authSubject"])
     .index("by_legacyId", ["legacyId"])
     .index("by_phone", ["phone"]),
+
+  deliverySessions: defineTable({
+    tokenHash: v.string(),
+    deliveryPersonId: v.id("deliveryPeople"),
+    active: v.boolean(),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+    revokedAt: v.optional(v.number()),
+  })
+    .index("by_tokenHash", ["tokenHash"])
+    .index("by_deliveryPerson", ["deliveryPersonId"])
+    .index("by_deliveryPerson_active", ["deliveryPersonId", "active"])
+    .index("by_expiresAt", ["expiresAt"]),
 
   categories: defineTable({
     legacyId: v.number(),
@@ -212,6 +238,7 @@ export default defineSchema({
     .index("by_customer_createdAt", ["customerId", "createdAt"])
     .index("by_status_createdAt", ["status", "createdAt"])
     .index("by_channel_status_createdAt", ["channel", "status", "createdAt"])
+    .index("by_deliveryPerson", ["deliveryPersonId"])
     .index("by_deliveryPerson_status", ["deliveryPersonId", "status"])
     .index("by_razorpayOrderId", ["razorpayOrderId"])
     .index("by_activeCustomerKey", ["activeCustomerKey"]),
