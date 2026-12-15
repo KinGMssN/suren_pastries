@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% block title %}Suren Pastries — Cakes{% endblock %}
-{% block meta_description %}Create a custom celebration cake with Suren Pastries.{% endblock %}
+{% block title %}Celebration Cakes | Suren Pastries{% endblock %}
+{% block meta_description %}Choose a classic cake and send Suren Pastries your celebration details on WhatsApp.{% endblock %}
 {% block page_css %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/customized-cake.css') }}">
 {% endblock %}
@@ -17,267 +17,145 @@
 </nav>
 
 <main class="cake-page">
-  <header class="cake-hero">
-    <img
-      class="cake-hero-image"
-      src="{{ url_for('static', filename='images/custom-cake-hero.webp') }}"
-      width="1600"
-      height="800"
-      fetchpriority="high"
-      alt=""
-      aria-hidden="true"
-    >
-    <p class="cake-eyebrow">Cakes</p>
-    <h1>Cakes <em>for your moment.</em></h1>
-  </header>
+  <section class="cake-hero" aria-labelledby="cake-hero-title">
+    <div class="cake-hero-copy">
+      <p class="cake-eyebrow">A little sweeter, together</p>
+      <h1 id="cake-hero-title">A cake for <em>your kind of</em> celebration.</h1>
+      <p class="cake-hero-description">Choose one of our classic flavors, tell us the important details, and we’ll confirm the final price with you on WhatsApp.</p>
+      <a class="cake-button" href="#cake-showcase">Explore the cakes <span aria-hidden="true">↓</span></a>
+    </div>
+    <figure class="cake-hero-photo">
+      <img src="{{ url_for('static', filename='images/cake-flavors/chocolate.webp') }}" width="1100" height="850" fetchpriority="high" alt="Chocolate cake with rich frosting">
+      <figcaption>Made for sharing the good moments</figcaption>
+    </figure>
+    <span class="cake-hero-spark cake-hero-spark-one" aria-hidden="true">✳</span>
+    <span class="cake-hero-spark cake-hero-spark-two" aria-hidden="true">✳</span>
+  </section>
 
-  <section class="cake-section" id="cake-request">
+  <section class="cake-section cake-showcase" id="cake-showcase" aria-labelledby="cake-showcase-title">
     <div class="cake-section-heading">
-      <h2>Tell us about your cake</h2>
-      <p class="cake-section-sub">Three ways to get your cake. Pick one below.</p>
+      <p class="cake-eyebrow">The classics</p>
+      <h2 id="cake-showcase-title">Start with a favorite</h2>
+      <p>Tap a flavor to preselect it in your request. These photos are flavor inspiration; the final cake design is confirmed with our team.</p>
     </div>
 
-    <!-- Three options: 1 WhatsApp order (existing, unchanged) / 2 Design Your Own / 3 Cakes menu -->
-    <div class="cake-tabs" role="tablist" aria-label="Ways to order a cake">
-      <button class="cake-tab active" type="button" role="tab" aria-selected="true" data-cake-tab="whatsapp"><svg class="cake-tab-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20.52 3.48A11.78 11.78 0 0 0 12.14 0C5.62 0 .31 5.3.31 11.82c0 2.08.54 4.1 1.57 5.89L.2 24l6.45-1.69a11.8 11.8 0 0 0 5.48 1.39h.01c6.52 0 11.83-5.31 11.83-11.83 0-3.16-1.23-6.13-3.45-8.39ZM12.14 21.7h-.01a9.82 9.82 0 0 1-5.01-1.37l-.36-.21-3.83 1 1.02-3.74-.23-.38a9.83 9.83 0 0 1-1.51-5.18c0-5.46 4.45-9.91 9.93-9.91a9.83 9.83 0 0 1 7.01 2.91 9.83 9.83 0 0 1 2.9 7.02c0 5.48-4.45 9.93-9.91 9.93Z"/></svg> WhatsApp Order</button>
-      <button class="cake-tab" type="button" role="tab" aria-selected="false" data-cake-tab="diy"><svg class="cake-tab-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21h16"/><path d="M5 21v-7a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v7"/><path d="M12 12V8"/><path d="M12 8a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z"/><path d="M9 17h6"/></svg> Design Your Cake</button>
-      <button class="cake-tab" type="button" role="tab" aria-selected="false" data-cake-tab="cakes"><svg class="cake-tab-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/><circle cx="20" cy="18" r="1.6" fill="currentColor" stroke="none"/></svg> Cakes Menu</button>
-    </div>
-    <p class="cake-tab-note" id="cake-tab-note">Send a photo of the cake you want. We accept it on WhatsApp and deliver it.</p>
+    <div class="flavor-grid">
+      <article class="flavor-card">
+        <img src="{{ url_for('static', filename='images/cake-flavors/chocolate.webp') }}" width="1100" height="850" loading="lazy" alt="Chocolate cake with swirls of chocolate frosting">
+        <div class="flavor-card-body">
+          <div><span class="flavor-kicker">Rich &amp; timeless</span><h3>Chocolate Truffle</h3></div>
+          <button class="flavor-select" type="button" data-select-flavor="Chocolate Truffle Cake" aria-pressed="false">Choose flavor</button>
+          <a class="photo-credit" href="https://unsplash.com/photos/chocolate-cake-gRZYR210m0U" target="_blank" rel="noopener noreferrer">Photo by Jennifer Pallian</a>
+        </div>
+      </article>
 
-    <!-- 1. WhatsApp Order — existing form, unchanged -->
-    <div class="cake-panel active" id="cake-panel-whatsapp" role="tabpanel">
-    <div class="cake-active-order" id="cake-active-order" role="status" aria-live="polite" hidden></div>
-    <form id="cake-request-form" class="cake-form">
-      <div class="cake-options">
-        <div class="cake-field cake-field-wide">
-          <label for="cake-description">Cake details</label>
-          <textarea id="cake-description" name="description" rows="5" maxlength="1000" required placeholder="Describe your cake"></textarea>
+      <article class="flavor-card">
+        <img src="{{ url_for('static', filename='images/cake-flavors/black-forest.webp') }}" width="1100" height="850" loading="lazy" alt="Chocolate cake with glossy cherry topping">
+        <div class="flavor-card-body">
+          <div><span class="flavor-kicker">Chocolate &amp; cherries</span><h3>Black Forest</h3></div>
+          <button class="flavor-select" type="button" data-select-flavor="Black Forest Cake" aria-pressed="false">Choose flavor</button>
+          <a class="photo-credit" href="https://unsplash.com/photos/a-piece-of-cake-on-a-floral-plate-JIf_rDVZCvQ" target="_blank" rel="noopener noreferrer">Photo by Emma Miller</a>
         </div>
-        <div class="cake-field cake-field-wide">
-          <label for="cake-reference-image">Reference photo <span>(optional)</span></label>
-          <input id="cake-reference-image" name="reference_image" type="file" accept="image/jpeg,image/png,image/webp">
-          <div class="cake-reference-preview" id="cake-reference-preview" hidden>
-            <img id="cake-reference-preview-image" width="480" height="360" loading="lazy" alt="Preview of your cake reference photo">
-            <div class="cake-reference-controls">
-              <label><input id="cake-reference-selected" type="checkbox" checked> Include this photo</label>
-              <button class="cake-remove-photo" id="cake-remove-photo" type="button">Remove photo</button>
-            </div>
-          </div>
+      </article>
+
+      <article class="flavor-card">
+        <img src="{{ url_for('static', filename='images/cake-flavors/red-velvet.webp') }}" width="1100" height="850" loading="lazy" alt="Red velvet cake with cream cheese frosting">
+        <div class="flavor-card-body">
+          <div><span class="flavor-kicker">Soft &amp; velvety</span><h3>Red Velvet</h3></div>
+          <button class="flavor-select" type="button" data-select-flavor="Red Velvet Cake" aria-pressed="false">Choose flavor</button>
+          <a class="photo-credit" href="https://unsplash.com/photos/a-red-velvet-cake-with-cream-frosting-on-a-white-plate-XBTDdZdUxlA" target="_blank" rel="noopener noreferrer">Photo by AN Photography</a>
         </div>
+      </article>
+
+      <article class="flavor-card">
+        <img src="{{ url_for('static', filename='images/cake-flavors/butterscotch.webp') }}" width="1100" height="850" loading="lazy" alt="Caramel cake with creamy layers and chocolate drizzle">
+        <div class="flavor-card-body">
+          <div><span class="flavor-kicker">Caramel crunch</span><h3>Butterscotch</h3></div>
+          <button class="flavor-select" type="button" data-select-flavor="Butterscotch Cake" aria-pressed="false">Choose flavor</button>
+          <a class="photo-credit" href="https://unsplash.com/photos/slice-of-caramel-cake-on-patterned-plate-VOC4_qMKSdA" target="_blank" rel="noopener noreferrer">Photo by Shuvro Mojumder</a>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section class="cake-request-section" id="cake-request" aria-labelledby="cake-request-title">
+    <div class="cake-request-intro">
+      <p class="cake-eyebrow">Make it yours</p>
+      <h2 id="cake-request-title">Tell us what you have in mind.</h2>
+      <p>We’ll check the date and share the price before confirming your cake.</p>
+      <div class="request-note"><span aria-hidden="true">✳</span><p>No online payment or fixed price here. We’ll confirm everything with you in WhatsApp.</p></div>
+    </div>
+
+    <form class="cake-form" id="cake-request-form" data-whatsapp-number="918919913605">
+      <div class="cake-form-grid">
         <div class="cake-field">
-          <label for="cake-occasion">Occasion</label>
-          <select id="cake-occasion" name="occasion">
+          <label for="cake-flavor">Cake flavor <span aria-hidden="true">*</span></label>
+          <select id="cake-flavor" name="flavor" required>
+            <option value="">Choose a flavor</option>
+            <option>Chocolate Truffle Cake</option>
+            <option>Black Forest Cake</option>
+            <option>Red Velvet Cake</option>
+            <option>Butterscotch Cake</option>
+            <option>Pineapple Fresh Cream Cake</option>
+            <option>Strawberry Fresh Cream Cake</option>
+            <option>Mango Delight Cake</option>
+            <option>Vanilla Buttercream Cake</option>
+          </select>
+        </div>
+
+        <div class="cake-field">
+          <label for="cake-size">Size <span aria-hidden="true">*</span></label>
+          <select id="cake-size" name="size" required>
+            <option value="">Choose a size</option>
+            <option>0.5 kg</option>
+            <option>1 kg</option>
+            <option>1.5 kg</option>
+            <option>2 kg</option>
+          </select>
+        </div>
+
+        <div class="cake-field">
+          <label for="cake-occasion">Occasion <span aria-hidden="true">*</span></label>
+          <select id="cake-occasion" name="occasion" required>
             <option value="">Choose an occasion</option>
             <option>Birthday</option>
             <option>Anniversary</option>
             <option>Wedding</option>
-            <option>Baby Shower</option>
+            <option>Baby shower</option>
             <option>Graduation</option>
-            <option>Farewell</option>
-            <option>Just Because</option>
-            <option>Other</option>
+            <option>Other celebration</option>
           </select>
         </div>
+
         <div class="cake-field">
-          <label for="cake-date">Date needed</label>
-          <input id="cake-date" name="required_date" type="date" required>
+          <label for="cake-date">Date needed <span aria-hidden="true">*</span></label>
+          <input id="cake-date" name="date" type="date" required>
         </div>
-        <div class="cake-field">
-          <label for="cake-address">Delivery address</label>
-          <select id="cake-address" name="address_id" required disabled>
-            <option value="">Log in to continue</option>
-          </select>
-          <small class="cake-field-note" id="cake-address-note"></small>
-        </div>
-      </div>
 
-      <fieldset class="cake-payment">
-        <legend>Payment method</legend>
-        <label><input type="radio" name="payment_method" value="cod" checked> Cash on delivery</label>
-        <label><input type="radio" name="payment_method" value="online"> Online payment</label>
-      </fieldset>
+        <div class="cake-field cake-field-wide">
+          <label for="cake-message">What should we write on the cake?</label>
+          <input id="cake-message" name="message" type="text" maxlength="60" placeholder="For example, Happy Birthday, Anu!">
+        </div>
 
-      <div class="cake-submit-row">
-        {% if captcha_enabled %}<div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}" data-action="checkout"></div>{% endif %}
-        <button class="cake-button" type="submit" id="cake-submit">Send cake request <span aria-hidden="true">→</span></button>
-      </div>
-      <p class="cake-form-status" id="cake-form-status" role="status" aria-live="polite"></p>
-    </form>
-    </div>
-
-    <!-- 2. Design Your Cake — rebuilt as numbered steps, Occasion first. Frontend only. -->
-    <div class="cake-panel" id="cake-panel-diy" role="tabpanel" hidden>
-    <form id="cake-diy-form" class="cake-form cake-diy-form">
-      <fieldset class="cake-step">
-        <legend><span class="cake-step-num">1</span> For which occasion?</legend>
-        <div class="cake-chips">
-          <label class="cake-chip"><input type="radio" name="diy_occasion" value="Birthday" checked>Birthday</label>
-          <label class="cake-chip"><input type="radio" name="diy_occasion" value="Anniversary">Anniversary</label>
-          <label class="cake-chip"><input type="radio" name="diy_occasion" value="Wedding">Wedding</label>
-          <label class="cake-chip"><input type="radio" name="diy_occasion" value="Baby Shower">Baby Shower</label>
-          <label class="cake-chip"><input type="radio" name="diy_occasion" value="Graduation">Graduation</label>
-          <label class="cake-chip"><input type="radio" name="diy_occasion" value="Farewell">Farewell</label>
-          <label class="cake-chip"><input type="radio" name="diy_occasion" value="Just Because">Just Because</label>
-          <label class="cake-chip"><input type="radio" name="diy_occasion" value="Other">Other</label>
-        </div>
-        <div class="cake-field cake-field-narrow">
-          <label for="cake-diy-occasion-other">Occasion, if other <span>(optional)</span></label>
-          <input id="cake-diy-occasion-other" name="diy_occasion_other" type="text" maxlength="40" placeholder="e.g. Housewarming">
-        </div>
-      </fieldset>
-
-      <fieldset class="cake-step">
-        <legend><span class="cake-step-num">2</span> How big should it be?</legend>
-        <div class="cake-chips">
-          <label class="cake-chip"><input type="radio" name="diy_size" value="0.5 kg (serves 4-6)" checked>0.5 kg <span class="cake-chip-sub">4-6 people</span></label>
-          <label class="cake-chip"><input type="radio" name="diy_size" value="1 kg (serves 8-10)">1 kg <span class="cake-chip-sub">8-10 people</span></label>
-          <label class="cake-chip"><input type="radio" name="diy_size" value="1.5 kg (serves 12-15)">1.5 kg <span class="cake-chip-sub">12-15 people</span></label>
-          <label class="cake-chip"><input type="radio" name="diy_size" value="2 kg (serves 16-20)">2 kg <span class="cake-chip-sub">16-20 people</span></label>
-          <label class="cake-chip"><input type="radio" name="diy_size" value="3 kg (serves 24+)">3 kg <span class="cake-chip-sub">24+ people</span></label>
-        </div>
-      </fieldset>
-
-      <fieldset class="cake-step">
-        <legend><span class="cake-step-num">3</span> Which flavour?</legend>
-        <div class="cake-field cake-field-narrow">
-          <label for="cake-diy-flavour">Flavour</label>
-          <select id="cake-diy-flavour" name="diy_flavour" required>
-            <option value="">Choose a flavour</option>
-            <option>Chocolate</option>
-            <option>Vanilla</option>
-            <option>Butterscotch</option>
-            <option>Red Velvet</option>
-            <option>Strawberry</option>
-            <option>Pineapple</option>
-            <option>Mango</option>
-            <option>Black Forest</option>
-          </select>
-        </div>
-      </fieldset>
-
-      <fieldset class="cake-step">
-        <legend><span class="cake-step-num">4</span> Colour and shape</legend>
-        <div class="cake-colours">
-          <label class="cake-colour"><input type="radio" name="diy_colour" value="Pink" data-hex="#F7A8B8" checked><span style="background:#F7A8B8" title="Pink"></span>Pink</label>
-          <label class="cake-colour"><input type="radio" name="diy_colour" value="Chocolate" data-hex="#6B4226"><span style="background:#6B4226" title="Chocolate"></span>Chocolate</label>
-          <label class="cake-colour"><input type="radio" name="diy_colour" value="Vanilla Cream" data-hex="#F5E6C8"><span style="background:#F5E6C8" title="Vanilla Cream"></span>Vanilla</label>
-          <label class="cake-colour"><input type="radio" name="diy_colour" value="Red Velvet" data-hex="#A4133C"><span style="background:#A4133C" title="Red Velvet"></span>Red Velvet</label>
-          <label class="cake-colour"><input type="radio" name="diy_colour" value="Pistachio Green" data-hex="#A8C686"><span style="background:#A8C686" title="Pistachio Green"></span>Pistachio</label>
-          <label class="cake-colour"><input type="radio" name="diy_colour" value="Sky Blue" data-hex="#7FB3D5"><span style="background:#7FB3D5" title="Sky Blue"></span>Blue</label>
-          <label class="cake-colour"><input type="radio" name="diy_colour" value="Lemon Yellow" data-hex="#F9D976"><span style="background:#F9D976" title="Lemon Yellow"></span>Lemon</label>
-          <label class="cake-colour cake-colour-custom"><input type="color" id="cake-diy-custom-colour" value="#C8502A" aria-label="Pick your own colour"><span>Your colour</span></label>
-        </div>
-        <div class="cake-chips cake-chips-shapes">
-          <label class="cake-chip"><input type="radio" name="diy_shape" value="Round" checked>Round</label>
-          <label class="cake-chip"><input type="radio" name="diy_shape" value="Square">Square</label>
-          <label class="cake-chip"><input type="radio" name="diy_shape" value="Heart">Heart</label>
-          <label class="cake-chip"><input type="radio" name="diy_shape" value="Rectangle">Rectangle</label>
-        </div>
-      </fieldset>
-
-      <fieldset class="cake-step">
-        <legend><span class="cake-step-num">5</span> Toppings</legend>
-        <div class="cake-chips cake-chips-check">
-          <label class="cake-chip"><input type="checkbox" name="diy_topping" value="Choco Chips">Choco Chips</label>
-          <label class="cake-chip"><input type="checkbox" name="diy_topping" value="Fresh Fruits">Fresh Fruits</label>
-          <label class="cake-chip"><input type="checkbox" name="diy_topping" value="Mixed Nuts">Mixed Nuts</label>
-          <label class="cake-chip"><input type="checkbox" name="diy_topping" value="Sprinkles">Sprinkles</label>
-          <label class="cake-chip"><input type="checkbox" name="diy_topping" value="Chocolate Ganache">Chocolate Ganache</label>
-          <label class="cake-chip"><input type="checkbox" name="diy_topping" value="Fresh Flowers">Fresh Flowers</label>
-          <label class="cake-chip"><input type="checkbox" name="diy_topping" value="Oreo Crumbs">Oreo Crumbs</label>
-          <label class="cake-chip"><input type="checkbox" name="diy_topping" value="Caramel Drizzle">Caramel Drizzle</label>
-        </div>
-      </fieldset>
-
-      <fieldset class="cake-step">
-        <legend><span class="cake-step-num">6</span> Name and message on the cake</legend>
-        <div class="cake-field">
-          <label for="cake-diy-name">Name to write on the cake</label>
-          <input id="cake-diy-name" name="diy_name" type="text" maxlength="30" placeholder="e.g. Happy Birthday Ananya">
-        </div>
-        <div class="cake-field">
-          <label for="cake-diy-message">Message on the cake <span>(optional)</span></label>
-          <input id="cake-diy-message" name="diy_message" type="text" maxlength="60" placeholder="e.g. Happy 21st!">
-        </div>
-      </fieldset>
-
-      <fieldset class="cake-step">
-        <legend><span class="cake-step-num">7</span> Anything else we should know?</legend>
-        <div class="cake-chips">
-          <label class="cake-chip"><input type="radio" name="diy_eggless" value="Eggless">Eggless</label>
-          <label class="cake-chip"><input type="radio" name="diy_eggless" value="With egg">With egg</label>
-          <label class="cake-chip"><input type="radio" name="diy_eggless" value="No preference" checked>No preference</label>
-        </div>
-        <div class="cake-field">
-          <label for="cake-diy-allergies">Allergies <span>(optional)</span></label>
-          <input id="cake-diy-allergies" name="diy_allergies" type="text" maxlength="120" placeholder="e.g. No nuts, no dairy">
-        </div>
-        <div class="cake-field">
-          <label for="cake-diy-budget">Budget <span>(optional)</span></label>
-          <select id="cake-diy-budget" name="diy_budget">
-            <option value="">No fixed budget</option>
-            <option>Under ₹500</option>
-            <option>₹500 - ₹1,000</option>
-            <option>₹1,000 - ₹2,000</option>
-            <option>Above ₹2,000</option>
-          </select>
-        </div>
-        <div class="cake-chips">
-          <label class="cake-chip"><input type="radio" name="diy_delivery" value="Delivery" checked>Delivery</label>
-          <label class="cake-chip"><input type="radio" name="diy_delivery" value="Pickup from bakery">Pickup from bakery</label>
-        </div>
-        <div class="cake-field">
-          <label for="cake-diy-special">Anything special? <span>(optional)</span></label>
-          <textarea id="cake-diy-special" name="diy_special" rows="3" maxlength="500" placeholder="A design idea, less sugar, a photo reference you will send on WhatsApp…"></textarea>
-        </div>
-      </fieldset>
-
-      <p class="cake-diy-summary" id="cake-diy-summary" role="status" aria-live="polite"></p>
-      <div class="cake-submit-row">
-        <button class="cake-button" type="submit" id="cake-diy-submit">Use this design <span aria-hidden="true">→</span></button>
-      </div>
-      <p class="cake-form-status">This fills in the WhatsApp Order form with your design. Then pick a date, address and payment there and send it.</p>
-    </form>
-    </div>
-
-    <!-- 3. Cakes Menu — ready-made cakes, frontend only, Add uses the same localStorage cart as the Menu page -->
-    <div class="cake-panel" id="cake-panel-cakes" role="tabpanel" hidden>
-      <div class="cakes-grid" id="cakes-grid">
-        {% for cake in cakes %}
-        <article class="cake-menu-item">
-          <div class="cake-menu-emoji">{{ cake.emoji }}</div>
-          <div class="cake-menu-body">
-            <div class="cake-menu-name">{{ cake.name }}</div>
-            <div class="cake-menu-desc">{{ cake.description }}</div>
-            <div class="cake-menu-foot">
-              <div class="price">&#8377;{{ cake.price|int }}</div>
-              <button class="add-btn" type="button" data-action="add-cart" data-id="{{ cake.id }}" data-name="{{ cake.name }}" data-price="{{ cake.price }}" data-emoji="{{ cake.emoji }}">+ Add</button>
-            </div>
+        <div class="cake-field cake-field-wide">
+          <label for="cake-reference">Reference photo <span class="optional-label">(optional)</span></label>
+          <input id="cake-reference" name="reference" type="file" accept="image/jpeg,image/png,image/webp">
+          <p class="field-hint">The photo won’t be sent automatically. You can attach it in WhatsApp after the chat opens.</p>
+          <div class="reference-preview" id="reference-preview" hidden>
+            <img id="reference-preview-image" alt="Preview of your cake reference photo">
+            <button class="remove-reference" id="remove-reference" type="button">Remove photo</button>
           </div>
-        </article>
-        {% else %}
-        <p class="cake-form-status">Cakes are being updated. Please check back soon.</p>
-        {% endfor %}
+        </div>
       </div>
-      <p class="cake-form-status">Prices are for 1 kg. Need a different size? Use Design Your Own above.</p>
-    </div>
-  </section>
 
-  <section class="cake-contact-section" aria-labelledby="cake-contact-title">
-    <h2 id="cake-contact-title">Need help with your cake?</h2>
-    <button class="cake-button cake-whatsapp-button" type="button" disabled>
-      <svg class="cake-whatsapp-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <path d="M20.52 3.48A11.78 11.78 0 0 0 12.14 0C5.62 0 .31 5.3.31 11.82c0 2.08.54 4.1 1.57 5.89L.2 24l6.45-1.69a11.8 11.8 0 0 0 5.48 1.39h.01c6.52 0 11.83-5.31 11.83-11.83 0-3.16-1.23-6.13-3.45-8.39ZM12.14 21.7h-.01a9.82 9.82 0 0 1-5.01-1.37l-.36-.21-3.83 1 1.02-3.74-.23-.38a9.83 9.83 0 0 1-1.51-5.18c0-5.46 4.45-9.91 9.93-9.91a9.83 9.83 0 0 1 7.01 2.91 9.83 9.83 0 0 1 2.9 7.02c0 5.48-4.45 9.93-9.91 9.93Zm5.45-7.43c-.3-.15-1.77-.87-2.04-.97-.28-.1-.48-.15-.68.15-.2.3-.78.97-.95 1.17-.18.2-.35.23-.65.08-.3-.15-1.27-.47-2.42-1.5-.9-.81-1.51-1.81-1.69-2.11-.17-.3-.02-.46.13-.61.14-.13.3-.35.45-.53.15-.17.2-.3.3-.5.1-.2.05-.38-.03-.53-.08-.15-.68-1.63-.93-2.23-.24-.58-.49-.5-.68-.51h-.58c-.2 0-.53.08-.8.38-.28.3-1.06 1.03-1.06 2.5s1.08 2.9 1.23 3.1c.15.2 2.13 3.25 5.16 4.56.72.31 1.28.5 1.71.63.72.23 1.38.2 1.9.12.58-.09 1.77-.73 2.02-1.43.25-.7.25-1.3.18-1.43-.08-.13-.28-.2-.58-.35Z"/>
-      </svg>
-      <span>WhatsApp — coming soon</span>
-    </button>
+      <div class="cake-submit-row">
+        <p class="cake-form-status" id="cake-form-status" role="status" aria-live="polite"></p>
+        <button class="cake-button cake-submit" type="submit">Continue in WhatsApp <span aria-hidden="true">↗</span></button>
+      </div>
+      <p class="cake-whatsapp-hint">Your request will open a WhatsApp message to Suren Pastries. We’ll confirm availability and price with you there.</p>
+    </form>
   </section>
 </main>
-{% endblock %}
-{% block page_js %}
-<script defer src="{{ url_for('static', filename='js/cart-widget.js') }}"></script>
-<script defer src="{{ url_for('static', filename='js/customer.js') }}"></script>
+
 <script defer src="{{ url_for('static', filename='js/customized-cake.js') }}"></script>
-<script defer src="{{ url_for('static', filename='js/floating-widgets.js') }}"></script>
 {% endblock %}
