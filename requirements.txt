@@ -11,4 +11,4 @@ Werkzeug==3.1.9
 openpyxl==3.1.5
 sentry-sdk[flask]==2.20.0
 Pillow>=13.0.0,<14.0.0
-vercel-blob>=0.6.2,<1.0.0
+vercel-blob>=0.6.4,<1.0.0
