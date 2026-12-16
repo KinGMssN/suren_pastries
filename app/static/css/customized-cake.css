@@ -91,7 +91,6 @@
 
 @media (max-width: 900px) {
   .cake-hero { min-height: 0; gap: 30px; padding-right: 32px; padding-left: 32px; }
-  .flavor-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cake-request-section { grid-template-columns: minmax(190px, .65fr) minmax(0, 1.35fr); gap: 30px; }
 }
 
@@ -106,6 +105,7 @@
   .flavor-grid { gap: 12px; }
   .flavor-card-body { gap: 9px; padding: 10px; }
   .flavor-card-title h3 { font-size: 16px; }
+  .flavor-card-buy { align-items: stretch; flex-direction: column; }
   .cake-request-section { grid-template-columns: 1fr; gap: 24px; padding: 58px 18px 68px; }
   .cake-request-intro { position: static; }
   .request-note { margin-top: 20px; }
@@ -125,6 +125,10 @@
   .cake-submit-row { align-items: stretch; flex-direction: column-reverse; }
   .cake-submit { width: 100%; }
   .cake-whatsapp-hint { text-align: left; }
+}
+
+@media (max-width: 520px) {
+  .flavor-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (prefers-reduced-motion: reduce) {
