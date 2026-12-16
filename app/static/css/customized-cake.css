@@ -12,10 +12,10 @@
 .cake-nav-cart { --cake-accent: #c8502a; display: none; align-items: center; gap: 8px; margin-left: auto; color: #332720; font-size: 13px; font-weight: 650; text-decoration: none; }
 .cake-nav-cart:hover { color: var(--cake-accent); }
 .cake-cart-count { display: inline-flex; align-items: center; justify-content: center; min-width: 21px; height: 21px; padding: 0 5px; border-radius: 99px; background: var(--cake-accent); color: #fff; font-size: 11px; }
-.cake-whatsapp-float { position: fixed; right: max(18px, env(safe-area-inset-right)); bottom: max(18px, env(safe-area-inset-bottom)); z-index: 30; display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 50px; padding: 0 18px 0 14px; border: 0; border-radius: 999px; background: #168c53; box-shadow: 0 8px 24px rgba(18, 80, 50, .28); color: #fff; font: 650 14px "DM Sans", "Segoe UI", sans-serif; text-decoration: none; transition: background-color .18s ease, box-shadow .18s ease, transform .18s ease; }
+.cake-whatsapp-float { position: fixed; right: max(18px, env(safe-area-inset-right)); bottom: max(18px, env(safe-area-inset-bottom)); z-index: 30; display: inline-flex; align-items: center; justify-content: center; width: 54px; height: 54px; padding: 0; border: 0; border-radius: 50%; background: #168c53; box-shadow: 0 8px 24px rgba(18, 80, 50, .28); color: #fff; text-decoration: none; transition: background-color .18s ease, box-shadow .18s ease, transform .18s ease; }
 .cake-whatsapp-float:hover { background: #107744; box-shadow: 0 10px 28px rgba(18, 80, 50, .34); color: #fff; transform: translateY(-2px); }
 .cake-whatsapp-float:focus-visible { outline: 3px solid #e5a15b; outline-offset: 4px; }
-.cake-whatsapp-float svg { display: block; width: 25px; height: 25px; flex: 0 0 25px; }
+.cake-whatsapp-float svg { display: block; width: 30px; height: 30px; }
 
 .cake-hero {
   position: relative;
