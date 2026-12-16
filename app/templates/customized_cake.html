@@ -50,16 +50,12 @@
         <h2 id="cake-showcase-title">Choose a cake</h2>
         <p>Scroll through our available flavors. Tap a cake to add it to your cart at the menu price. Photos are flavor inspiration.</p>
       </div>
-      <div class="cake-carousel-controls" aria-label="Scroll cake choices">
-        <button type="button" data-scroll-cakes="-1" aria-label="Scroll cakes left">←</button>
-        <button type="button" data-scroll-cakes="1" aria-label="Scroll cakes right">→</button>
-      </div>
     </div>
 
-    <div class="flavor-row" id="cake-flavor-row" tabindex="0" aria-label="Available cakes">
+    <div class="flavor-grid" role="list" aria-label="Available cakes">
       {% for cake in cakes %}
       {% set cake_image = cake_photos.get(cake.name, 'chocolate.webp') %}
-      <article class="flavor-card cake-product-card" data-item-id="{{ cake.id }}" data-item-name="{{ cake.name }}" data-item-price="{{ cake.price }}" data-item-emoji="{{ cake.emoji or '🎂' }}">
+      <article class="flavor-card cake-product-card" role="listitem" data-item-id="{{ cake.id }}" data-item-name="{{ cake.name }}" data-item-price="{{ cake.price }}" data-item-emoji="{{ cake.emoji or '🎂' }}">
         <img src="{{ url_for('static', filename='images/cake-flavors/' ~ cake_image) }}" width="1100" height="850" loading="lazy" alt="{{ cake.name }} flavor inspiration photo">
         <div class="flavor-card-body">
           <div class="flavor-card-title"><h3>{{ cake.name }}</h3><p>{{ cake.description }}</p></div>

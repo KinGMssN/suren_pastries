@@ -9,7 +9,6 @@
   const previewImage = document.getElementById('reference-preview-image');
   const removeReferenceButton = document.getElementById('remove-reference');
   const status = document.getElementById('cake-form-status');
-  const cakeRow = document.getElementById('cake-flavor-row');
   const cartFeedback = document.getElementById('cake-cart-feedback');
   const maxReferenceBytes = 5 * 1024 * 1024;
   let previewUrl = null;
@@ -22,16 +21,6 @@
     String(today.getMonth() + 1).padStart(2, '0'),
     String(today.getDate()).padStart(2, '0'),
   ].join('-');
-
-  document.querySelectorAll('[data-scroll-cakes]').forEach((button) => {
-    button.addEventListener('click', () => {
-      if (!cakeRow) return;
-      cakeRow.scrollBy({
-        left: Number(button.dataset.scrollCakes) * Math.max(cakeRow.clientWidth * 0.8, 260),
-        behavior: 'smooth',
-      });
-    });
-  });
 
   const addCardCake = (card) => {
     const button = card.querySelector('[data-action="add-cart"]');

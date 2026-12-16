@@ -36,7 +36,7 @@
 .cake-button:focus-visible, .flavor-select:focus-visible, .cake-field input:focus-visible, .cake-field select:focus-visible, .remove-reference:focus-visible { outline: 3px solid #e5a15b; outline-offset: 3px; }
 .cake-hero-photo { position: relative; width: 100%; margin: 0; padding: 12px 12px 42px; background: #fff; box-shadow: 0 22px 70px rgba(56, 35, 24, .16); transform: rotate(2deg); }
 .cake-hero-photo::before { position: absolute; top: -13px; left: 42%; width: 90px; height: 27px; background: rgba(212, 168, 83, .66); content: ""; transform: rotate(-5deg); }
-.cake-hero-photo img { display: block; width: 100%; aspect-ratio: 1.22; object-fit: cover; }
+.cake-hero-photo img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
 .cake-hero-photo figcaption { position: absolute; right: 12px; bottom: 13px; left: 12px; color: #786e66; font: italic 14px "Playfair Display", Georgia, serif; text-align: center; }
 .cake-hero-spark { position: absolute; color: #d4a853; font-size: 30px; }
 .cake-hero-spark-one { top: 72px; right: 47%; }
@@ -46,16 +46,13 @@
 .cake-section-heading { max-width: 660px; margin: 0 auto 34px; text-align: center; }
 .cake-section-heading h2, .cake-request-intro h2 { margin: 0 0 12px; font: 500 clamp(32px, 4vw, 46px)/1.12 "Playfair Display", Georgia, serif; letter-spacing: -.03em; }
 .cake-section-heading > p:last-child, .cake-request-intro > p:not(.cake-eyebrow) { margin: 0; color: var(--cake-muted); font-size: 15px; line-height: 1.7; }
-.cake-showcase-heading { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin-bottom: 28px; }
+.cake-showcase-heading { margin-bottom: 28px; }
 .cake-showcase-heading .cake-section-heading { max-width: 680px; margin: 0; text-align: left; }
 .cake-showcase-heading .cake-section-heading h2 { margin-bottom: 10px; }
-.cake-carousel-controls { display: flex; flex: 0 0 auto; gap: 8px; padding-bottom: 3px; }
-.cake-carousel-controls button { display: inline-grid; width: 42px; height: 42px; place-items: center; border: 1px solid #d9c9bd; border-radius: 50%; background: #fff; color: #4b3429; font-size: 21px; cursor: pointer; }
-.cake-carousel-controls button:hover { border-color: var(--cake-accent); background: var(--cake-accent); color: #fff; }
-.flavor-row { display: flex; gap: 16px; overflow-x: auto; padding: 3px 3px 18px; scroll-behavior: smooth; scroll-snap-type: x mandatory; scrollbar-color: #c7ad9a #efe5dc; scrollbar-width: thin; }
-.flavor-card { flex: 0 0 clamp(235px, 25vw, 288px); min-width: 0; overflow: hidden; border: 1px solid var(--cake-line); border-radius: 12px; background: #fff; box-shadow: 0 10px 30px rgba(55, 37, 27, .05); scroll-snap-align: start; cursor: pointer; transition: box-shadow .2s ease, transform .2s ease; }
+.flavor-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
+.flavor-card { min-width: 0; overflow: hidden; border: 1px solid var(--cake-line); border-radius: 12px; background: #fff; box-shadow: 0 10px 30px rgba(55, 37, 27, .05); cursor: pointer; transition: box-shadow .2s ease, transform .2s ease; }
 .flavor-card:hover, .flavor-card:focus-within { box-shadow: 0 16px 38px rgba(55, 37, 27, .12); transform: translateY(-3px); }
-.flavor-card > img { display: block; width: 100%; aspect-ratio: 1.32; object-fit: cover; background: #eee5dc; }
+.flavor-card > img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; background: #eee5dc; }
 .flavor-card-body { display: grid; gap: 13px; padding: 16px; }
 .flavor-card-title h3 { margin: 0; font: 500 20px/1.2 "Playfair Display", Georgia, serif; }
 .flavor-card-title p { min-height: 34px; margin: 7px 0 0; color: var(--cake-muted); font-size: 11px; line-height: 1.5; }
@@ -63,7 +60,7 @@
 .flavor-price { color: var(--cake-accent); font-size: 16px; font-weight: 700; white-space: nowrap; }
 .flavor-select { min-height: 40px; padding: 0 14px; border: 1px solid var(--cake-accent); border-radius: 6px; background: var(--cake-accent); color: #fff; font: 600 12px "DM Sans", "Segoe UI", sans-serif; cursor: pointer; transition: background .18s ease, border-color .18s ease; }
 .flavor-select:hover { border-color: #a94122; background: #a94122; }
-.flavor-select:focus-visible, .cake-carousel-controls button:focus-visible { outline: 3px solid #e5a15b; outline-offset: 3px; }
+.flavor-select:focus-visible { outline: 3px solid #e5a15b; outline-offset: 3px; }
 .cake-cart-feedback { min-height: 20px; margin: 5px 2px 0; color: #4d7a3c; font-size: 12px; }
 
 .cake-request-section { display: grid; grid-template-columns: minmax(230px, .72fr) minmax(0, 1.28fr); align-items: start; gap: clamp(32px, 6vw, 82px); padding: 86px max(24px, calc((100vw - 1180px) / 2)) 100px; background: #f0e7de; }
@@ -94,7 +91,7 @@
 
 @media (max-width: 900px) {
   .cake-hero { min-height: 440px; gap: 36px; padding-right: 42px; padding-left: 42px; }
-  .flavor-card { flex-basis: 260px; }
+  .flavor-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cake-request-section { grid-template-columns: minmax(190px, .65fr) minmax(0, 1.35fr); gap: 30px; }
 }
 
@@ -106,11 +103,7 @@
   .cake-hero-spark-two { right: 4%; bottom: 42px; }
   .cake-section { padding: 48px 18px 68px; }
   .cake-section-heading { margin-bottom: 26px; text-align: left; }
-  .cake-showcase-heading { align-items: end; }
-  .cake-carousel-controls { gap: 5px; }
-  .cake-carousel-controls button { width: 36px; height: 36px; }
-  .flavor-row { gap: 12px; margin-right: -18px; padding-right: 18px; }
-  .flavor-card { flex-basis: min(78vw, 290px); }
+  .flavor-grid { gap: 12px; }
   .flavor-card-body { gap: 10px; padding: 14px; }
   .flavor-card-title h3 { font-size: 18px; }
   .cake-request-section { grid-template-columns: 1fr; gap: 24px; padding: 58px 18px 68px; }
@@ -121,8 +114,12 @@
 
 @media (max-width: 400px) {
   .cake-nav-cart { gap: 5px; font-size: 12px; }
-  .cake-showcase-heading { align-items: center; }
-  .cake-carousel-controls button { width: 32px; height: 32px; font-size: 18px; }
+  .flavor-grid { gap: 10px; }
+  .flavor-card-body { padding: 11px; }
+  .flavor-card-title h3 { font-size: 16px; }
+  .flavor-card-title p { min-height: 48px; font-size: 10px; }
+  .flavor-card-buy { align-items: stretch; flex-direction: column; }
+  .flavor-select { padding-right: 8px; padding-left: 8px; }
   .cake-form-grid { grid-template-columns: 1fr; }
   .cake-field-wide { grid-column: auto; }
   .cake-submit-row { align-items: stretch; flex-direction: column-reverse; }
@@ -131,5 +128,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cake-button, .flavor-card, .flavor-select, .flavor-row { scroll-behavior: auto; transition: none; }
+  .cake-button, .flavor-card, .flavor-select { transition: none; }
 }
