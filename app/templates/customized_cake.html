@@ -14,6 +14,7 @@
     <a class="nl active" href="{{ url_for('main.customized_cake') }}" aria-current="page">Cakes</a>
     <a class="nl" href="{{ url_for('main.about') }}">About</a>
   </div>
+  <a class="cake-nav-cart" id="nav-cart" href="/cart" aria-label="Open cart"><span aria-hidden="true">🛒</span> Cart <span class="cake-cart-count" id="ccount">0</span></a>
 </nav>
 
 <main class="cake-page">
@@ -21,8 +22,8 @@
     <div class="cake-hero-copy">
       <p class="cake-eyebrow">A little sweeter, together</p>
       <h1 id="cake-hero-title">A cake for <em>your kind of</em> celebration.</h1>
-      <p class="cake-hero-description">Choose one of our classic flavors, tell us the important details, and we’ll confirm the final price with you on WhatsApp.</p>
-      <a class="cake-button" href="#cake-showcase">Explore the cakes <span aria-hidden="true">↓</span></a>
+      <p class="cake-hero-description">Pick a classic cake to add to your cart, or scroll down to request a cake made for your celebration.</p>
+      <a class="cake-button" href="#cake-showcase">Shop the cakes <span aria-hidden="true">↓</span></a>
     </div>
     <figure class="cake-hero-photo">
       <img src="{{ url_for('static', filename='images/cake-flavors/chocolate.webp') }}" width="1100" height="850" fetchpriority="high" alt="Chocolate cake with rich frosting">
@@ -32,58 +33,53 @@
     <span class="cake-hero-spark cake-hero-spark-two" aria-hidden="true">✳</span>
   </section>
 
+  {% set cake_photos = {
+    'Chocolate Truffle Cake': 'chocolate.webp',
+    'Black Forest Cake': 'black-forest.webp',
+    'Red Velvet Cake': 'red-velvet.webp',
+    'Butterscotch Cake': 'butterscotch.webp',
+    'Pineapple Fresh Cream Cake': 'pineapple.webp',
+    'Strawberry Fresh Cream Cake': 'strawberry.webp',
+    'Mango Delight Cake': 'mango.webp',
+    'Vanilla Buttercream Cake': 'vanilla.webp'
+  } %}
   <section class="cake-section cake-showcase" id="cake-showcase" aria-labelledby="cake-showcase-title">
-    <div class="cake-section-heading">
-      <p class="cake-eyebrow">The classics</p>
-      <h2 id="cake-showcase-title">Start with a favorite</h2>
-      <p>Tap a flavor to preselect it in your request. These photos are flavor inspiration; the final cake design is confirmed with our team.</p>
+    <div class="cake-showcase-heading">
+      <div class="cake-section-heading">
+        <p class="cake-eyebrow">The classics</p>
+        <h2 id="cake-showcase-title">Choose a cake</h2>
+        <p>Scroll through our available flavors. Tap a cake to add it to your cart at the menu price. Photos are flavor inspiration.</p>
+      </div>
+      <div class="cake-carousel-controls" aria-label="Scroll cake choices">
+        <button type="button" data-scroll-cakes="-1" aria-label="Scroll cakes left">←</button>
+        <button type="button" data-scroll-cakes="1" aria-label="Scroll cakes right">→</button>
+      </div>
     </div>
 
-    <div class="flavor-grid">
-      <article class="flavor-card">
-        <img src="{{ url_for('static', filename='images/cake-flavors/chocolate.webp') }}" width="1100" height="850" loading="lazy" alt="Chocolate cake with swirls of chocolate frosting">
+    <div class="flavor-row" id="cake-flavor-row" tabindex="0" aria-label="Available cakes">
+      {% for cake in cakes %}
+      {% set cake_image = cake_photos.get(cake.name, 'chocolate.webp') %}
+      <article class="flavor-card cake-product-card" data-item-id="{{ cake.id }}" data-item-name="{{ cake.name }}" data-item-price="{{ cake.price }}" data-item-emoji="{{ cake.emoji or '🎂' }}">
+        <img src="{{ url_for('static', filename='images/cake-flavors/' ~ cake_image) }}" width="1100" height="850" loading="lazy" alt="{{ cake.name }} flavor inspiration photo">
         <div class="flavor-card-body">
-          <div><span class="flavor-kicker">Rich &amp; timeless</span><h3>Chocolate Truffle</h3></div>
-          <button class="flavor-select" type="button" data-select-flavor="Chocolate Truffle Cake" aria-pressed="false">Choose flavor</button>
-          <a class="photo-credit" href="https://unsplash.com/photos/chocolate-cake-gRZYR210m0U" target="_blank" rel="noopener noreferrer">Photo by Jennifer Pallian</a>
+          <div class="flavor-card-title"><h3>{{ cake.name }}</h3><p>{{ cake.description }}</p></div>
+          <div class="flavor-card-buy">
+            <span class="flavor-price">₹{{ '%.0f'|format(cake.price) }}</span>
+            <button class="flavor-select" type="button" data-action="add-cart" data-id="{{ cake.id }}" data-name="{{ cake.name }}" data-price="{{ cake.price }}" data-emoji="{{ cake.emoji or '🎂' }}">+ Add to cart</button>
+          </div>
         </div>
       </article>
-
-      <article class="flavor-card">
-        <img src="{{ url_for('static', filename='images/cake-flavors/black-forest.webp') }}" width="1100" height="850" loading="lazy" alt="Chocolate cake with glossy cherry topping">
-        <div class="flavor-card-body">
-          <div><span class="flavor-kicker">Chocolate &amp; cherries</span><h3>Black Forest</h3></div>
-          <button class="flavor-select" type="button" data-select-flavor="Black Forest Cake" aria-pressed="false">Choose flavor</button>
-          <a class="photo-credit" href="https://unsplash.com/photos/a-piece-of-cake-on-a-floral-plate-JIf_rDVZCvQ" target="_blank" rel="noopener noreferrer">Photo by Emma Miller</a>
-        </div>
-      </article>
-
-      <article class="flavor-card">
-        <img src="{{ url_for('static', filename='images/cake-flavors/red-velvet.webp') }}" width="1100" height="850" loading="lazy" alt="Red velvet cake with cream cheese frosting">
-        <div class="flavor-card-body">
-          <div><span class="flavor-kicker">Soft &amp; velvety</span><h3>Red Velvet</h3></div>
-          <button class="flavor-select" type="button" data-select-flavor="Red Velvet Cake" aria-pressed="false">Choose flavor</button>
-          <a class="photo-credit" href="https://unsplash.com/photos/a-red-velvet-cake-with-cream-frosting-on-a-white-plate-XBTDdZdUxlA" target="_blank" rel="noopener noreferrer">Photo by AN Photography</a>
-        </div>
-      </article>
-
-      <article class="flavor-card">
-        <img src="{{ url_for('static', filename='images/cake-flavors/butterscotch.webp') }}" width="1100" height="850" loading="lazy" alt="Caramel cake with creamy layers and chocolate drizzle">
-        <div class="flavor-card-body">
-          <div><span class="flavor-kicker">Caramel crunch</span><h3>Butterscotch</h3></div>
-          <button class="flavor-select" type="button" data-select-flavor="Butterscotch Cake" aria-pressed="false">Choose flavor</button>
-          <a class="photo-credit" href="https://unsplash.com/photos/slice-of-caramel-cake-on-patterned-plate-VOC4_qMKSdA" target="_blank" rel="noopener noreferrer">Photo by Shuvro Mojumder</a>
-        </div>
-      </article>
+      {% endfor %}
     </div>
+    <p class="cake-cart-feedback" id="cake-cart-feedback" role="status" aria-live="polite"></p>
   </section>
 
   <section class="cake-request-section" id="cake-request" aria-labelledby="cake-request-title">
     <div class="cake-request-intro">
       <p class="cake-eyebrow">Make it yours</p>
       <h2 id="cake-request-title">Tell us what you have in mind.</h2>
-      <p>We’ll check the date and share the price before confirming your cake.</p>
-      <div class="request-note"><span aria-hidden="true">✳</span><p>No online payment or fixed price here. We’ll confirm everything with you in WhatsApp.</p></div>
+      <p>For a personalized cake, tell us the important details and we’ll confirm the final price in WhatsApp.</p>
+      <div class="request-note"><span aria-hidden="true">✳</span><p>Custom designs, sizes, and special requests are confirmed with the bakery before ordering.</p></div>
     </div>
 
     <form class="cake-form" id="cake-request-form" data-whatsapp-number="918919913605">
@@ -111,6 +107,14 @@
             <option>1 kg</option>
             <option>1.5 kg</option>
             <option>2 kg</option>
+          </select>
+        </div>
+
+        <div class="cake-field">
+          <label for="cake-egg-preference">Egg preference</label>
+          <select id="cake-egg-preference" name="egg_preference">
+            <option>Egg</option>
+            <option>Eggless</option>
           </select>
         </div>
 
@@ -157,5 +161,8 @@
   </section>
 </main>
 
+{% endblock %}
+{% block page_js %}
+<script defer src="{{ url_for('static', filename='js/cart-widget.js') }}"></script>
 <script defer src="{{ url_for('static', filename='js/customized-cake.js') }}"></script>
 {% endblock %}

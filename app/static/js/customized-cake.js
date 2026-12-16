@@ -9,9 +9,12 @@
   const previewImage = document.getElementById('reference-preview-image');
   const removeReferenceButton = document.getElementById('remove-reference');
   const status = document.getElementById('cake-form-status');
-  const flavorButtons = Array.from(document.querySelectorAll('[data-select-flavor]'));
+  const cakeRow = document.getElementById('cake-flavor-row');
+  const cartFeedback = document.getElementById('cake-cart-feedback');
   const maxReferenceBytes = 5 * 1024 * 1024;
   let previewUrl = null;
+
+  if (typeof window.updateFC === 'function') window.updateFC();
 
   const today = new Date();
   dateInput.min = [
@@ -20,21 +23,42 @@
     String(today.getDate()).padStart(2, '0'),
   ].join('-');
 
-  const syncFlavorButtons = () => {
-    flavorButtons.forEach((button) => {
-      button.setAttribute('aria-pressed', String(button.dataset.selectFlavor === flavorSelect.value));
-    });
-  };
-
-  flavorButtons.forEach((button) => {
+  document.querySelectorAll('[data-scroll-cakes]').forEach((button) => {
     button.addEventListener('click', () => {
-      flavorSelect.value = button.dataset.selectFlavor;
-      syncFlavorButtons();
-      document.getElementById('cake-request-title').scrollIntoView({ behavior: 'smooth', block: 'start' });
-      flavorSelect.focus({ preventScroll: true });
+      if (!cakeRow) return;
+      cakeRow.scrollBy({
+        left: Number(button.dataset.scrollCakes) * Math.max(cakeRow.clientWidth * 0.8, 260),
+        behavior: 'smooth',
+      });
     });
   });
-  flavorSelect.addEventListener('change', syncFlavorButtons);
+
+  const addCardCake = (card) => {
+    const button = card.querySelector('[data-action="add-cart"]');
+    if (!button || typeof window.addCart !== 'function') return;
+    const id = Number(card.dataset.itemId);
+    const name = card.dataset.itemName || '';
+    const price = Number(card.dataset.itemPrice);
+    const emoji = card.dataset.itemEmoji || '🎂';
+    if (!Number.isInteger(id) || !name || !Number.isFinite(price)) return;
+
+    const selectOption = Array.from(flavorSelect.options).find((option) => option.textContent === name);
+    if (selectOption) flavorSelect.value = selectOption.value;
+    window.addCart(button, id, name, price, emoji);
+    if (cartFeedback) cartFeedback.textContent = `${name} added to your cart.`;
+  };
+
+  document.querySelectorAll('.cake-product-card').forEach((card) => {
+    card.addEventListener('click', (event) => {
+      if (event.target.closest('button, a, input, select')) return;
+      addCardCake(card);
+    });
+  });
+
+  document.addEventListener('click', (event) => {
+    const addButton = event.target.closest('.cake-product-card [data-action="add-cart"]');
+    if (addButton && cartFeedback) cartFeedback.textContent = `${addButton.dataset.name} added to your cart.`;
+  });
 
   const clearPreview = () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -83,6 +107,7 @@
       '',
       `Flavor: ${data.get('flavor')}`,
       `Size: ${data.get('size')}`,
+      `Egg preference: ${data.get('egg_preference')}`,
       `Occasion: ${data.get('occasion')}`,
       `Date needed: ${readableDate}`,
     ];
