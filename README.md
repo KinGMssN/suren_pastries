@@ -24,13 +24,13 @@ After changing the CSV, run `python scripts/build_menu_data.py`. The seed script
 - Use a strong random `SECRET_KEY`, PostgreSQL 16, and Redis. Configure `FRONTEND_ORIGIN` and `PUBLIC_SITE_URL` for the actual HTTPS domain.
 - Optional signup, login, and checkout protection uses Cloudflare Turnstile. Set `CAPTCHA_ENABLED=1`, `TURNSTILE_SITE_KEY`, and `TURNSTILE_SECRET_KEY`; verification fails closed when the provider is unavailable. Keep it disabled for local development unless using Turnstile test keys.
 - Customer password recovery and delivery-partner registration/password recovery use SMS through Twilio. Set `PASSWORD_RESET_SMS_ACCOUNT_SID`, `PASSWORD_RESET_SMS_AUTH_TOKEN`, and `PASSWORD_RESET_SMS_FROM`; delivery codes expire after 5 minutes, allow five verification attempts, and have a resend cooldown.
-- Put `DATABASE_URL` on a pooled PostgreSQL URL for serverless. `DB_POOL_MODE=null` remains the Vercel default; set `DB_POOL_MODE=queue` only when the runtime can safely retain connections.
+- Put `DATABASE_URL` on a PostgreSQL URL. `DB_POOL_MODE=queue` uses a bounded SQLAlchemy connection pool; use `DB_POOL_MODE=null` for a runtime where connections should not be retained. `DATABASE_POOLER_MODE=transaction` disables prepared statements for transaction poolers.
 - Configure Razorpay credentials and register `/api/payments/razorpay/webhook` for `payment.captured`, `payment.failed`, and `order.paid`; use the same webhook secret in `RAZORPAY_WEBHOOK_SECRET`.
-- Vercel Cron calls `/api/cron/reconcile-payments` every five minutes; set `CRON_SECRET`. Other hosting can schedule `flask --app wsgi reconcile-payments`.
+- Schedule `flask --app wsgi reconcile-payments` with the chosen host's scheduler; the command reconciles pending Razorpay payments. Protect the HTTP reconciliation endpoint with `CRON_SECRET`.
 - `AUTO_ACCEPT_ORDERS=1` enables automatic acceptance and immediate Razorpay order creation for online orders.
 - `/health` checks database connectivity and Redis when Redis is configured.
 - `SENTRY_DSN` enables Sentry with request data and user details scrubbed. `PERF_LOG=1` enables timing logs and `PERF_SLOW_QUERY_MS` sets the slow-query threshold.
-- Set `IMAGE_STORAGE=vercel-blob` and connect a public Vercel Blob store (the SDK uses the project's OIDC credentials or `VERCEL_BLOB_READ_WRITE_TOKEN`) for production uploads. Local development uses `IMAGE_STORAGE=local` and `IMAGE_STORAGE_DIR`. Before switching an existing deployment, configure storage and run `python scripts/migrate_images.py` to move menu, team, and cake reference images out of database rows.
+- Local development uses `IMAGE_STORAGE=local` and `IMAGE_STORAGE_DIR`. The existing `vercel-blob` image adapter and dependency remain temporarily so stored image URLs and media are not disrupted; no Vercel hosting or project configuration remains. Do not remove or switch that adapter until stored image references and the external media store have been backed up and migrated.
 - Admins sign in with their username and password. Apply `flask --app wsgi db-upgrade` to remove the obsolete TOTP-secret column from an existing database; this migration preserves admin accounts, password hashes, roles, and business data.
 
 ## Backups and restore

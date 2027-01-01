@@ -1,4 +1,3 @@
-import json
 import os
 from pathlib import Path
 import re
@@ -28,19 +27,18 @@ def test_environment_example_lists_only_configuration_placeholders():
     assert "POSTGRES_PASSWORD=" in example
     assert "POSTGRES_DB=suren_pastries" in example
     assert "POSTGRES_PORT=5432" in example
+    assert "VERCEL" not in example
+    assert "BLOB_STORE_ID" not in example
     assert ".env" in (ROOT / ".gitignore").read_text(encoding="utf-8")
 
 
-def test_vercel_deployment_uses_wsgi_and_publishes_static_assets():
-    vercel = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))
-    assert "wsgi.py" in vercel["functions"]
-    assert "buildCommand" in vercel
-    assert "rewrites" not in vercel
+def test_repository_has_no_vercel_deployment_settings_and_keeps_python_build():
+    assert not (ROOT / "vercel.json").exists()
+    assert not (ROOT / ".vercelignore").exists()
+    assert (ROOT / "build_static_assets.py").is_file()
+    assert (ROOT / "scripts" / "build_pages.py").is_file()
     assert (ROOT / ".python-version").read_text(encoding="utf-8").strip() == "3.12"
     assert (ROOT / "app" / "static" / "css" / "main.css").is_file()
-    assert "gunicorn" not in (ROOT / "requirements.txt").read_text(encoding="utf-8")
-    assert not (ROOT / "Procfile").exists()
-    assert not (ROOT / "runtime.txt").exists()
 
 
 def test_all_static_assets_resolve_with_and_without_fingerprints(app, client):
@@ -117,9 +115,9 @@ def test_missing_manifest_falls_back_to_plain_static_url(client):
         _static_manifest.cache_clear()
 
 
-def test_vercel_requires_external_postgresql():
+def test_production_requires_postgresql():
     environment = os.environ.copy()
-    environment["VERCEL"] = "1"
+    environment["FLASK_ENV"] = "production"
     environment["SECRET_KEY"] = "test-secret-key-with-at-least-32-bytes"
     environment["DATABASE_URL"] = "sqlite:///local.db"
 
@@ -133,16 +131,16 @@ def test_vercel_requires_external_postgresql():
     )
 
     assert result.returncode != 0
-    assert "DATABASE_URL must use PostgreSQL on Vercel." in result.stderr
+    assert "DATABASE_URL must use PostgreSQL in production." in result.stderr
 
 
 def _config_import(database_url):
     environment = os.environ.copy()
-    for key in ("DATABASE_URL", "VERCEL", "FLASK_ENV", "SECRET_KEY", "REDIS_URL",
+    for key in ("DATABASE_URL", "FLASK_ENV", "SECRET_KEY", "REDIS_URL",
                 "IMAGE_STORAGE", "DATABASE_POOLER_MODE", "DB_POOL_MODE"):
         environment.pop(key, None)
     environment.update({
-        "VERCEL": "1",
+        "FLASK_ENV": "production",
         "SECRET_KEY": "test-secret-key-with-at-least-32-bytes",
         "REDIS_URL": "redis://localhost:6379/0",
         "IMAGE_STORAGE": "vercel-blob",
@@ -155,14 +153,14 @@ def _config_import(database_url):
     )
 
 
-def test_vercel_missing_database_url_has_actionable_error():
+def test_production_missing_database_url_has_actionable_error():
     result = _config_import(None)
     assert result.returncode != 0
     assert "DATABASE_URL must be configured in production." in result.stderr
     assert "Traceback" in result.stderr
 
 
-def test_vercel_rejects_invalid_database_url_without_echoing_it():
+def test_production_rejects_invalid_database_url_without_echoing_it():
     result = _config_import("not a url with secret")
     assert result.returncode != 0
     assert "DATABASE_URL is invalid" in result.stderr
@@ -180,18 +178,19 @@ def test_supabase_transaction_pooler_normalizes_url_and_disables_prepare():
     assert "'poolclass': <class 'sqlalchemy.pool.impl.NullPool'>" in result.stdout
 
 
-def test_vercel_accepts_postgresql_driver_url_and_keeps_null_pool():
+def test_production_accepts_postgresql_url_and_uses_bounded_pool():
     result = _config_import(
         "postgresql+psycopg://postgres:encoded%40password@db.example.test:5432/postgres"
     )
     assert result.returncode == 0, result.stderr
-    assert "'poolclass': <class 'sqlalchemy.pool.impl.NullPool'>" in result.stdout
+    assert "'pool_size': 5" in result.stdout
+    assert "'max_overflow': 5" in result.stdout
 
 
 def test_production_requires_redis_configuration():
     environment = os.environ.copy()
     environment.update({
-        "VERCEL": "1",
+        "FLASK_ENV": "production",
         "SECRET_KEY": "test-secret-key-with-at-least-32-bytes",
         "DATABASE_URL": "postgresql://postgres:pw@db.example.test:5432/postgres",
         "IMAGE_STORAGE": "vercel-blob",

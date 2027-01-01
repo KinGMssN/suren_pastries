@@ -1,8 +1,0 @@
-.venv
-.pytest_cache
-instance/
-tests/
-scripts/
-__pycache__/
-docker-compose.yml
-requirements-dev.txt

@@ -24,7 +24,6 @@ sys.path.insert(0, str(ROOT))
 # Set these before importing Config/app: Config reads DATABASE_URL at import
 # time, and this build must never inherit a developer's production DB URL.
 os.environ["DATABASE_URL"] = "sqlite://"
-os.environ["VERCEL"] = ""
 os.environ["FLASK_ENV"] = ""
 os.environ["SENTRY_DSN"] = ""
 

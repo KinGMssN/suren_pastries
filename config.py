@@ -12,7 +12,7 @@ basedir = os.path.abspath(os.path.dirname(__file__))
 load_dotenv(os.path.join(basedir, ".env"))
 
 
-def _database_uri(raw_url, *, production, is_vercel):
+def _database_uri(raw_url, *, production):
     """Validate and normalize the configured SQLAlchemy URL without logging it."""
     if not raw_url:
         if production:
@@ -28,16 +28,15 @@ def _database_uri(raw_url, *, production, is_vercel):
         parsed = parsed.set(drivername="postgresql+psycopg")
     elif parsed.drivername not in {"postgresql+psycopg", "sqlite", "sqlite+pysqlite"}:
         raise RuntimeError("DATABASE_URL must use PostgreSQL (psycopg) or local SQLite.")
-    if (production or is_vercel) and not parsed.drivername.startswith("postgresql+"):
-        raise RuntimeError("DATABASE_URL must use PostgreSQL on Vercel.")
+    if production and not parsed.drivername.startswith("postgresql+"):
+        raise RuntimeError("DATABASE_URL must use PostgreSQL in production.")
     if parsed.drivername.startswith("postgresql+") and (not parsed.host or not parsed.database):
         raise RuntimeError("DATABASE_URL must include a PostgreSQL host and database name.")
     return parsed.render_as_string(hide_password=False)
 
 
 class Config:
-    IS_VERCEL = bool(os.environ.get("VERCEL"))
-    IS_PRODUCTION = IS_VERCEL or os.environ.get("FLASK_ENV") == "production"
+    IS_PRODUCTION = os.environ.get("FLASK_ENV") == "production"
     SECRET_KEY = os.environ.get("SECRET_KEY")
     if IS_PRODUCTION and (
         not SECRET_KEY or len(SECRET_KEY.encode("utf-8")) < 32
@@ -50,14 +49,16 @@ class Config:
     # SQLAlchemy's psycopg3 dialect is explicit so existing deployment URLs
     # without a driver suffix continue to work after the driver migration.
     database_url = _database_uri(
-        os.environ.get("DATABASE_URL"), production=IS_PRODUCTION, is_vercel=IS_VERCEL
+        os.environ.get("DATABASE_URL"), production=IS_PRODUCTION
     )
     SQLALCHEMY_DATABASE_URI = database_url
     SQLALCHEMY_TRACK_MODIFICATIONS = False
-    DB_POOL_MODE = os.environ.get("DB_POOL_MODE", "null" if IS_VERCEL else "queue").lower()
     _database_port = make_url(database_url).port
+    DB_POOL_MODE = os.environ.get(
+        "DB_POOL_MODE", "null" if _database_port == 6543 else "queue"
+    ).lower()
     _transaction_pooler_default = bool(
-        IS_VERCEL and _database_port == 6543
+        _database_port == 6543
     )
     DATABASE_POOLER_MODE = os.environ.get(
         "DATABASE_POOLER_MODE",
@@ -71,8 +72,6 @@ class Config:
         )
     if DB_POOL_MODE not in {"null", "queue"}:
         raise RuntimeError("DB_POOL_MODE must be 'null' or 'queue'.")
-    if IS_VERCEL and DB_POOL_MODE != "null":
-        raise RuntimeError("DB_POOL_MODE must be 'null' on Vercel serverless.")
     if SQLALCHEMY_DATABASE_URI.startswith("postgresql+psycopg://"):
         pool_settings = {"pool_pre_ping": True}
         if DB_POOL_MODE == "null":
@@ -139,9 +138,10 @@ class Config:
     CRON_SECRET = os.environ.get("CRON_SECRET", "")
     IMAGE_STORAGE = os.environ.get("IMAGE_STORAGE", "local").lower()
     IMAGE_STORAGE_DIR = os.environ.get("IMAGE_STORAGE_DIR", "public/uploads")
-    VERCEL_BLOB_READ_WRITE_TOKEN = os.environ.get("VERCEL_BLOB_READ_WRITE_TOKEN", "")
     if IS_PRODUCTION and IMAGE_STORAGE == "local":
-        raise RuntimeError("Production requires IMAGE_STORAGE=vercel-blob; local filesystem uploads are not persistent.")
+        raise RuntimeError(
+            "Production requires persistent image storage; local filesystem uploads are not persistent."
+        )
     SENTRY_DSN = os.environ.get("SENTRY_DSN", "")
     CAPTCHA_ENABLED = os.environ.get("CAPTCHA_ENABLED", "0").lower() in {"1", "true", "yes"}
     TURNSTILE_SITE_KEY = os.environ.get("TURNSTILE_SITE_KEY", "")
