@@ -1,10 +1,13 @@
 name: Deploy Cloudflare Pages staging
 
 on:
-  push:
-    branches:
-      - staging
   workflow_dispatch:
+    inputs:
+      confirm_staging_deploy:
+        description: Confirm deployment to the separate staging project
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,6 +19,7 @@ concurrency:
 jobs:
   deploy:
     name: Build and deploy staging
+    if: inputs.confirm_staging_deploy
     runs-on: ubuntu-latest
     environment: staging
     env:
@@ -23,12 +27,13 @@ jobs:
       PUBLIC_SITE_URL: ${{ vars.PAGES_STAGING_URL }}
       CONVEX_URL: ${{ vars.CONVEX_STAGING_URL }}
       CONVEX_SITE_URL: ${{ vars.CONVEX_STAGING_SITE_URL }}
+      CONVEX_STAGING_DEPLOYMENT_NAME: ${{ vars.CONVEX_STAGING_DEPLOYMENT_NAME }}
       CLERK_JWT_ISSUER_DOMAIN: ${{ vars.CLERK_JWT_ISSUER_DOMAIN }}
       CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_STAGING_PUBLISHABLE_KEY }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_STAGING_DEPLOY_KEY }}
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-      CF_PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_STAGING_PROJECT }}
+      CF_PAGES_PROJECT: suren-pastries-staging
     steps:
       - name: Check out GitHub source
         uses: actions/checkout@v4
@@ -52,15 +57,23 @@ jobs:
       - name: Validate staging deployment configuration
         shell: bash
         run: |
+          test "$GITHUB_REF_NAME" = "staging"
           test -n "$CONVEX_DEPLOY_KEY"
           test -n "$CLOUDFLARE_API_TOKEN"
           test -n "$CLOUDFLARE_ACCOUNT_ID"
-          test -n "$CF_PAGES_PROJECT"
+          test "$CF_PAGES_PROJECT" = "suren-pastries-staging"
+          test -n "$CONVEX_STAGING_DEPLOYMENT_NAME"
           test -n "$PUBLIC_SITE_URL"
           test -n "$CONVEX_URL"
           test -n "$CONVEX_SITE_URL"
           test -n "$CLERK_PUBLISHABLE_KEY"
           test -n "$CLERK_JWT_ISSUER_DOMAIN"
+          case "$CONVEX_DEPLOY_KEY" in
+            "prod:${CONVEX_STAGING_DEPLOYMENT_NAME}|"*) ;;
+            *) echo "Deploy key is not scoped to the configured staging project's production deployment" >&2; exit 1 ;;
+          esac
+          test "$CONVEX_URL" = "https://${CONVEX_STAGING_DEPLOYMENT_NAME}.convex.cloud"
+          test "$CONVEX_SITE_URL" = "https://${CONVEX_STAGING_DEPLOYMENT_NAME}.convex.site"
 
       - name: Deploy Convex staging functions
         run: npm run convex:deploy:staging
