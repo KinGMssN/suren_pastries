@@ -6,7 +6,7 @@ Staging uses the Cloudflare `pages.dev` address. Do not buy or connect a custom 
 
 ## 1. Create the staging services
 
-1. In Cloudflare, create a Pages project named `suren-pastries-staging` for this repository. The workflow deploys the `staging` branch to this fixed project name.
+1. In Cloudflare, create a **Direct Upload** Pages project named `suren-pastries-staging`. Do not connect the Git repository or enable automatic builds; GitHub Actions publishes the built `dist` directory with Wrangler after an explicit manual dispatch.
 2. In Convex, create a **separate project** named for staging, then use its persistent production deployment. Create a deploy key scoped only to that deployment. Do not use a preview key, the restaurant's real production deployment key, or an admin key. Record the exact deployment name shown in the dashboard; the workflow checks that the deploy key prefix and both URLs match this name. Convex projects keep their production deployments separately; Free preview deployments are temporary and are not used here. [Convex deployments](https://docs.convex.dev/production/multiple-deployments)
 3. Create or select a Clerk **development** instance. Enable Google OAuth, add the Pages staging URL to the allowed origins and redirect URLs (including `/sso-callback`), and require MFA for administrator accounts. Customer sign-in uses the Google OAuth button; customers do not use passwords or OTP. Delivery personnel do not use Clerk.
 4. Create a Clerk JWT template named `convex` with these claims:
