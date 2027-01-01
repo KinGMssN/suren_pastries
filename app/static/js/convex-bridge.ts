@@ -271,6 +271,9 @@ async function handleApi(input: RequestInfo | URL, init?: RequestInit): Promise<
     if (path === "/api/admin/stats" && method === "GET") {
       return jsonResponse(await client.query(api.admin.stats, {}));
     }
+    if (path === "/api/admin/stats/initialize" && method === "POST") {
+      return jsonResponse(await client.mutation(api.admin.initializeOrderStats, {}));
+    }
     if (path === "/api/admin/dashboard/export" && method === "POST") {
       const stats = await client.query(api.admin.stats, {});
       const exportedOrders: Record<string, unknown>[] = [];

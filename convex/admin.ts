@@ -6,6 +6,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { requireAdmin, requireIdentity } from "./authz";
 import { hashPassword } from "./passwords";
+import { resetOrderStats, updateOrderStats } from "./orderStats";
 
 const orderStatus = v.union(
   v.literal("pending"), v.literal("accepted"), v.literal("preparing"),
@@ -74,30 +75,50 @@ async function orderPayload(ctx: QueryCtx, order: Doc<"orders">) {
 export const stats = query({
   args: {},
   handler: async (ctx) => {
-    const { identity } = await requireAdmin(ctx, ["super_admin", "menu_admin"]);
-    const orders = await ctx.db.query("orders").order("desc").take(5000);
+    const { identity, admin } = await requireAdmin(ctx, ["super_admin", "menu_admin"]);
+    const aggregate = await ctx.db.query("orderStats")
+      .withIndex("by_key", (q) => q.eq("key", "all")).unique();
     const menuItems = await ctx.db.query("menuItems").take(500);
-    const pending = orders.filter((order) => order.status === "pending").length;
-    const revenue = orders.reduce((sum, order) => sum + order.totalPaise, 0);
-    const recent = await Promise.all(orders.slice(0, 6).map((order) => orderPayload(ctx, order)));
-    const daily = new Map<string, number>();
-    for (const order of orders) {
-      const key = new Date(order.createdAt).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-      daily.set(key, (daily.get(key) || 0) + 1);
-    }
-    const days = [...daily.entries()].sort(([a], [b]) => a.localeCompare(b)).slice(-7);
-    const latest = orders.reduce((value, order) => Math.max(value, order.updatedAt), 0);
+    const recentRows = await ctx.db.query("orders").order("desc").take(6);
+    const recent = await Promise.all(recentRows.map((order) => orderPayload(ctx, order)));
+    const days = await ctx.db.query("orderStatsDaily").withIndex("by_day").order("desc").take(7);
     const lastExport = await ctx.db.query("dashboardExportLogs")
       .withIndex("by_admin_time", (q) => q.eq("adminSubject", identity.subject)).order("desc").first();
     return {
-      total_orders: orders.length,
-      pending_orders: pending,
-      revenue: money(revenue),
+      stats_ready: aggregate?.state === "ready",
+      can_initialize: admin.role === "super_admin",
+      total_orders: aggregate?.totalOrders || 0,
+      pending_orders: aggregate?.pendingOrders || 0,
+      revenue: money(aggregate?.grossRevenuePaise || 0),
+      net_revenue: money(aggregate?.netRevenuePaise || 0),
+      refunded_total: money(aggregate?.refundedPaise || 0),
       menu_count: menuItems.length,
-      daily: days.map(([label, count]) => ({ label, count })),
+      daily: days.reverse().map((day) => ({ label: day.day, count: day.orders, net_revenue: money(day.netRevenuePaise) })),
       recent_orders: recent,
-      timestamps: { last_updated_at: timestamp(latest), last_download_at: timestamp(lastExport?.createdAt) },
+      timestamps: { last_updated_at: timestamp(aggregate?.lastUpdatedAt), last_download_at: timestamp(lastExport?.createdAt) },
     };
+  },
+});
+
+export const initializeOrderStats = mutation({
+  args: {},
+  handler: async (ctx) => {
+    await requireAdmin(ctx, ["super_admin"]);
+    let aggregate = await ctx.db.query("orderStats")
+      .withIndex("by_key", (q) => q.eq("key", "all")).unique();
+    if (aggregate?.state === "ready") return { state: "ready" };
+    if (!aggregate) {
+      const now = Date.now();
+      const empty = resetOrderStats().totals;
+      const id = await ctx.db.insert("orderStats", {
+        key: "all", state: "backfilling", ...empty, initializedAt: now,
+      });
+      aggregate = await ctx.db.get(id);
+    }
+    await ctx.scheduler.runAfter(0, internal.orderStatsBackfill.run, {
+      cursor: aggregate?.backfillCursor,
+    });
+    return { state: "backfilling" };
   },
 });
 export const recordDashboardExport = mutation({
@@ -356,7 +377,7 @@ export const assignDeliveryPerson = mutation({
     const person = await ctx.db.query("deliveryPeople").withIndex("by_legacyId", (q) => q.eq("legacyId", args.deliveryPersonId)).unique();
     if (!order || !person) throw new ConvexError("Order or delivery person not found.");
     if (order.channel === "whatsapp") throw new ConvexError("Payment verification is not configured for this order.");
-    if (order.channel === "online" && order.paymentStatus !== "paid") throw new ConvexError("Payment must be verified before assigning this order.");
+    if (order.channel === "online" && !["paid", "partially_refunded"].includes(order.paymentStatus)) throw new ConvexError("Payment must be verified before assigning this order.");
     if (order.status !== "ready") throw new ConvexError("Only ready orders can be assigned.");
     if (!person.active) throw new ConvexError("Select an active delivery person.");
     if (!person.passwordHash || !person.passwordSalt) throw new ConvexError("Set a delivery password before assigning this account.");
@@ -613,36 +634,40 @@ export const updateOrderStatus = mutation({
         throw new ConvexError("Enter a cake quote between ₹1 and ₹1,000,000.");
       }
       const quotePaise = args.quote_total * 100;
+      const updatedAt = Date.now();
       const line = await ctx.db.query("orderItems").withIndex("by_order", (q) => q.eq("orderId", order._id)).first();
       if (line) await ctx.db.patch(line._id, { pricePaise: quotePaise });
       await ctx.db.patch(order._id, {
         status: "accepted", quotePaise, subtotalPaise: quotePaise, totalPaise: quotePaise,
         deliveryFeePaise: 0, taxPaise: 0, discountPaise: 0,
         paymentStatus: order.channel === "online" ? "pending" : "not_required",
-        updatedAt: Date.now(),
+        updatedAt,
       });
+      await updateOrderStats(ctx, order, { ...order, status: "accepted", totalPaise: quotePaise, updatedAt });
       await ctx.db.insert("auditLogs", {
         actorSubject: identity.subject, actorRole: admin.role, action: "cake.quote.create",
         resourceType: "order", resourceId: order.orderNumber, outcome: "accepted", createdAt: Date.now(),
       });
       return { ok: true };
     }
-    if (args.status === "preparing" && order.channel === "online" && order.paymentStatus !== "paid") {
+    if (args.status === "preparing" && order.channel === "online" && !["paid", "partially_refunded"].includes(order.paymentStatus)) {
       throw new ConvexError("Confirm online payment before preparing the order.");
     }
-    if (args.status === "rejected" && order.paymentStatus === "paid") {
+    if (args.status === "rejected" && ["paid", "partially_refunded", "refunded"].includes(order.paymentStatus)) {
       throw new ConvexError("Paid orders need the bakery's refund workflow before rejection.");
     }
     if (args.status === "delivered" && order.channel === "cod" && args.cod_collected !== true) {
       throw new ConvexError("Confirm that the COD payment was collected.");
     }
+    const updatedAt = Date.now();
     const patch: { status: Doc<"orders">["status"]; updatedAt: number; activeCustomerKey?: string; deliveredAt?: number } = {
-      status: args.status, updatedAt: Date.now(),
+      status: args.status, updatedAt,
     };
     if (["delivered", "rejected"].includes(args.status)) patch.activeCustomerKey = undefined;
     if (args.status === "delivered") patch.deliveredAt = Date.now();
     if (args.status === "delivered") await ctx.db.patch(order._id, { codCollected: order.channel === "cod" });
     await ctx.db.patch(order._id, patch);
+    await updateOrderStats(ctx, order, { ...order, ...patch });
     if (args.status === "rejected") {
       const lines = await ctx.db.query("orderItems").withIndex("by_order", (q) => q.eq("orderId", order._id)).take(50);
       const quantities = new Map<Id<"menuItems">, number>();

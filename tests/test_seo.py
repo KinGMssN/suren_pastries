@@ -46,7 +46,7 @@ def test_sitemap_does_not_guess_deployment_domain(app, client):
     assert "Sitemap:" not in client.get("/robots.txt").get_data(as_text=True)
 
 
-def test_customized_cake_page_has_customization_flow_without_whatsapp_redirect(app, client):
+def test_customized_cake_page_has_current_whatsapp_customization_flow(app, client):
     app.config["PUBLIC_SITE_URL"] = "https://shop.example"
 
     response = client.get("/customized-cake")
@@ -55,17 +55,18 @@ def test_customized_cake_page_has_customization_flow_without_whatsapp_redirect(a
     html = response.get_data(as_text=True)
     assert '<link rel="canonical" href="https://shop.example/customized-cake"/>' in html
     assert 'aria-current="page">Cakes</a>' in html
-    assert "Design Your Cake" in html
+    assert "Tell us what you have in mind." in html
     assert "For example:" not in html
     assert "Include the size, flavour" not in html
     assert 'name="description"' in html
     assert 'type="file" accept="image/jpeg,image/png,image/webp"' in html
-    assert 'type="checkbox" checked' in html
-    assert 'name="flavour"' not in html
-    assert 'name="size"' not in html
-    assert "Send cake request" in html
+    assert 'name="flavor"' in html
+    assert 'name="size"' in html
+    assert 'name="occasion"' in html
+    assert 'name="date" type="date" required' in html
+    assert "Continue in WhatsApp" in html
     assert re.search(r"/static/js/customized-cake\.[a-f0-9]{16}\.js", html)
-    assert re.search(r"/static/images/custom-cake-hero\.[a-f0-9]{16}\.webp", html)
+    assert re.search(r"/static/images/cake-flavors/chocolate\.[a-f0-9]{16}\.webp", html)
     assert "images.unsplash.com" not in html
     csp = response.headers["Content-Security-Policy"]
     assert "img-src 'self' data:" in csp

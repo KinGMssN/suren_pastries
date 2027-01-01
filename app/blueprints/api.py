@@ -6,6 +6,7 @@ import json
 import re
 import secrets
 import time
+import unicodedata
 from decimal import InvalidOperation
 from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
@@ -892,8 +893,16 @@ def customer_signup():
         return error("Enter a valid 10-digit phone number.")
 
     name = name.strip()
-    if not name or len(name) > 120:
-        return error("Enter a name of 1 to 120 characters.")
+    name_parts = re.split(r"[ '’.-]", name)
+    if (
+        not 2 <= len(name) <= 120
+        or not all(name_parts)
+        or any(
+            not all(char.isalpha() or unicodedata.category(char).startswith("M") for char in part)
+            for part in name_parts
+        )
+    ):
+        return error("Enter a valid name of 2 to 120 characters.")
     if not 8 <= len(password) <= 128 or _common_password(password):
         return error("Choose a password between 8 and 128 characters that is not commonly used.")
     customer = Customer.query.filter_by(phone=phone).with_for_update().first()

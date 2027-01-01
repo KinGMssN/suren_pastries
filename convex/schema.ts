@@ -14,6 +14,8 @@ const paymentStatus = v.union(
   v.literal("not_required"),
   v.literal("pending"),
   v.literal("paid"),
+  v.literal("partially_refunded"),
+  v.literal("refunded"),
   v.literal("failed"),
 );
 
@@ -209,6 +211,7 @@ export default defineSchema({
     paymentStatus,
     razorpayOrderId: v.optional(v.string()),
     razorpayPaymentId: v.optional(v.string()),
+    refundedPaise: v.optional(v.number()),
     paymentCreationStartedAt: v.optional(v.number()),
     customCakeDescription: v.optional(v.string()),
     customCakeDeliveryDate: v.optional(v.number()),
@@ -241,6 +244,7 @@ export default defineSchema({
     .index("by_deliveryPerson", ["deliveryPersonId"])
     .index("by_deliveryPerson_status", ["deliveryPersonId", "status"])
     .index("by_razorpayOrderId", ["razorpayOrderId"])
+    .index("by_razorpayPaymentId", ["razorpayPaymentId"])
     .index("by_activeCustomerKey", ["activeCustomerKey"]),
 
   orderItems: defineTable({
@@ -280,6 +284,29 @@ export default defineSchema({
   })
     .index("by_providerEventId", ["providerEventId"])
     .index("by_receivedAt", ["receivedAt"]),
+
+  orderStats: defineTable({
+    key: v.string(),
+    state: v.union(v.literal("backfilling"), v.literal("ready")),
+    backfillCursor: v.optional(v.string()),
+    totalOrders: v.number(),
+    pendingOrders: v.number(),
+    grossRevenuePaise: v.number(),
+    cancelledRevenuePaise: v.number(),
+    refundedPaise: v.number(),
+    netRevenuePaise: v.number(),
+    lastUpdatedAt: v.number(),
+    initializedAt: v.number(),
+  }).index("by_key", ["key"]),
+
+  orderStatsDaily: defineTable({
+    day: v.string(),
+    orders: v.number(),
+    grossRevenuePaise: v.number(),
+    cancelledRevenuePaise: v.number(),
+    refundedPaise: v.number(),
+    netRevenuePaise: v.number(),
+  }).index("by_day", ["day"]),
 
   siteContent: defineTable({
     key: v.string(),

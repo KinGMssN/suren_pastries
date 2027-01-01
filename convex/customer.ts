@@ -26,7 +26,8 @@ function identityClaims(identity: Awaited<ReturnType<typeof requireIdentity>>) {
 }
 
 function validName(value: string) {
-  return value.length >= 2 && value.length <= 120 && /\p{L}/u.test(value);
+  return value.length >= 2 && value.length <= 120 &&
+    /^[\p{L}\p{M}]+(?:[ '\u2019.-][\p{L}\p{M}]+)*$/u.test(value);
 }
 
 function validEmail(value: string) {

@@ -24,8 +24,9 @@ class TestConfig:
 
 
 @pytest.fixture
-def app():
+def app(tmp_path):
     application = create_app(TestConfig)
+    application.config["IMAGE_STORAGE_DIR"] = str(tmp_path / "uploads")
     with application.app_context():
         db.drop_all()
         db.create_all()

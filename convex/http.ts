@@ -51,15 +51,17 @@ http.route({
       return new Response("Invalid webhook payload.", { status: 400 });
     }
     const eventType = String(payload.event || "");
-    if (!["payment.captured", "payment.failed", "order.paid"].includes(eventType)) {
+    if (!["payment.captured", "payment.failed", "order.paid", "refund.processed"].includes(eventType)) {
       return new Response("Unsupported webhook event.", { status: 400 });
     }
     const payment = payload.payload?.payment?.entity || null;
     const providerOrder = payload.payload?.order?.entity || null;
+    const refund = payload.payload?.refund?.entity || null;
     const providerOrderId = String(payment?.order_id || providerOrder?.id || "");
-    const amount = Number(payment?.amount ?? providerOrder?.amount_paid ?? providerOrder?.amount);
-    const currency = String(payment?.currency || providerOrder?.currency || "");
-    const paymentId = payment?.id ? String(payment.id) : undefined;
+    const amount = Number(refund?.amount ?? payment?.amount ?? providerOrder?.amount_paid ?? providerOrder?.amount);
+    const currency = String(refund?.currency || payment?.currency || providerOrder?.currency || "");
+    const rawPaymentId = payment?.id || providerOrder?.payment_id || refund?.payment_id;
+    const paymentId = rawPaymentId ? String(rawPaymentId) : undefined;
     const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", body))]
       .map((byte) => byte.toString(16).padStart(2, "0")).join("");
     const result = await ctx.runMutation(internal.payments.processWebhookEvent, {

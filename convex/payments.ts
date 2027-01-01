@@ -2,6 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { action, internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
+import { assertOrderStatsReady, isDuplicateProviderEvent, nextRefundTotal, updateOrderStats } from "./orderStats";
 
 function requiredEnv(name: string) {
   const value = process.env[name]?.trim();
@@ -44,9 +45,13 @@ export const getCustomerPaymentOrder = internalQuery({
 export const beginPaymentCreation = internalMutation({
   args: { orderId: v.id("orders") },
   handler: async (ctx, args) => {
+    await assertOrderStatsReady(ctx);
     const order = await ctx.db.get(args.orderId);
     if (!order || order.channel !== "online") throw new ConvexError("Online payment is unavailable for this order.");
     if (order.paymentStatus === "paid") return { paid: true, orderNumber: order.orderNumber };
+    if (["partially_refunded", "refunded"].includes(order.paymentStatus)) {
+      throw new ConvexError("This order has a refund and cannot be charged again.");
+    }
     if (order.status !== "accepted" || (order.customCakeDescription && !order.quoteConfirmed)) {
       throw new ConvexError("Payment becomes available after the bakery accepts the order.");
     }
@@ -62,8 +67,9 @@ export const beginPaymentCreation = internalMutation({
 export const saveRazorpayOrder = internalMutation({
   args: { orderId: v.id("orders"), razorpayOrderId: v.string() },
   handler: async (ctx, args) => {
+    await assertOrderStatsReady(ctx);
     const order = await ctx.db.get(args.orderId);
-    if (!order || order.status !== "accepted" || order.paymentStatus === "paid") {
+    if (!order || order.status !== "accepted" || ["paid", "partially_refunded", "refunded"].includes(order.paymentStatus)) {
       throw new ConvexError("Order is no longer ready for payment.");
     }
     if (order.razorpayOrderId && order.razorpayOrderId !== args.razorpayOrderId) {
@@ -161,15 +167,21 @@ export const markCapturedPayment = internalMutation({
       order.totalPaise !== args.amountPaise || args.currency !== "INR") {
       return { ok: false, outcome: "amount_or_order_mismatch" };
     }
-    if (order.paymentStatus === "paid") {
+    if (["paid", "partially_refunded", "refunded"].includes(order.paymentStatus)) {
       return { ok: true, outcome: order.razorpayPaymentId === args.paymentId ? "already_paid" : "already_paid" };
     }
+    const updatedAt = Date.now();
     await ctx.db.patch(order._id, {
       paymentStatus: "paid",
       razorpayPaymentId: args.paymentId,
       status: ["pending", "accepted"].includes(order.status) ? "preparing" : order.status,
       paymentCreationStartedAt: undefined,
-      updatedAt: Date.now(),
+      updatedAt,
+    });
+    await updateOrderStats(ctx, order, {
+      ...order,
+      status: ["pending", "accepted"].includes(order.status) ? "preparing" : order.status,
+      updatedAt,
     });
     return { ok: true, outcome: "captured" };
   },
@@ -223,27 +235,55 @@ export const processWebhookEvent = internalMutation({
   handler: async (ctx, args) => {
     const duplicate = await ctx.db.query("paymentWebhookEvents")
       .withIndex("by_providerEventId", (q) => q.eq("providerEventId", args.eventId)).unique();
-    if (duplicate) return { duplicate: true, outcome: duplicate.outcome || "already_processed" };
+    if (isDuplicateProviderEvent(duplicate?.providerEventId, args.eventId)) {
+      return { duplicate: true, outcome: duplicate?.outcome || "already_processed" };
+    }
     let order: Doc<"orders"> | null = null;
-    if (args.razorpayOrderId) {
+    if (args.eventType === "refund.processed" && args.paymentId) {
+      order = await ctx.db.query("orders")
+        .withIndex("by_razorpayPaymentId", (q) => q.eq("razorpayPaymentId", args.paymentId!)).unique();
+    } else if (args.razorpayOrderId) {
       order = await ctx.db.query("orders")
         .withIndex("by_razorpayOrderId", (q) => q.eq("razorpayOrderId", args.razorpayOrderId!)).unique();
     }
     let outcome = "unmatched_order";
-    if (order && args.eventType === "payment.captured" || order && args.eventType === "order.paid") {
+    if (order && ["payment.captured", "order.paid"].includes(args.eventType)) {
       if (order.totalPaise === args.amountPaise && args.currency === "INR" && order.channel === "online") {
-        await ctx.db.patch(order._id, {
-          paymentStatus: "paid",
-          razorpayPaymentId: args.paymentId,
-          status: ["pending", "accepted"].includes(order.status) ? "preparing" : order.status,
-          paymentCreationStartedAt: undefined,
-          updatedAt: Date.now(),
-        });
-        outcome = "captured";
+        if (["paid", "partially_refunded", "refunded"].includes(order.paymentStatus)) {
+          if (args.paymentId && !order.razorpayPaymentId) {
+            const updatedAt = Date.now();
+            await ctx.db.patch(order._id, { razorpayPaymentId: args.paymentId, updatedAt });
+            await updateOrderStats(ctx, order, { ...order, updatedAt });
+          }
+          outcome = "already_paid";
+        } else {
+          const updatedAt = Date.now();
+          const status = ["pending", "accepted"].includes(order.status) ? "preparing" : order.status;
+          await ctx.db.patch(order._id, {
+            paymentStatus: "paid", razorpayPaymentId: args.paymentId, status,
+            paymentCreationStartedAt: undefined, updatedAt,
+          });
+          await updateOrderStats(ctx, order, { ...order, status, updatedAt });
+          outcome = "captured";
+        }
       } else outcome = "amount_or_currency_mismatch";
+    } else if (order && args.eventType === "refund.processed") {
+      const alreadyRefunded = order.refundedPaise || 0;
+      const nextRefunded = nextRefundTotal(alreadyRefunded, args.amountPaise || 0, order.totalPaise);
+      if (args.currency === "INR" && nextRefunded !== null &&
+        ["paid", "partially_refunded"].includes(order.paymentStatus)) {
+        const refundedPaise = nextRefunded;
+        const paymentStatus = refundedPaise === order.totalPaise ? "refunded" : "partially_refunded";
+        const updatedAt = Date.now();
+        await ctx.db.patch(order._id, { refundedPaise, paymentStatus, updatedAt });
+        await updateOrderStats(ctx, order, { ...order, refundedPaise, updatedAt });
+        outcome = paymentStatus;
+      } else outcome = "refund_amount_or_status_mismatch";
     } else if (order && args.eventType === "payment.failed") {
-      if (order.paymentStatus !== "paid") {
-        await ctx.db.patch(order._id, { paymentStatus: "failed", updatedAt: Date.now() });
+      if (!["paid", "partially_refunded", "refunded"].includes(order.paymentStatus)) {
+        const updatedAt = Date.now();
+        await ctx.db.patch(order._id, { paymentStatus: "failed", updatedAt });
+        await updateOrderStats(ctx, order, { ...order, updatedAt });
         outcome = "failed";
       } else outcome = "already_paid";
     }

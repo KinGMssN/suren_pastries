@@ -3,6 +3,7 @@ import { internalMutation, mutation, query } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { requireDeliverySession } from "./authz";
+import { updateOrderStats } from "./orderStats";
 import { sha256, newSecureToken, verifyPassword } from "./passwords";
 
 const SESSION_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
@@ -158,13 +159,14 @@ export const markDelivered = mutation({
     if (!order || order.deliveryPersonId !== deliveryPerson._id) throw new ConvexError("Order is not assigned to this delivery person.");
     if (order.status !== "ready") throw new ConvexError("Only ready orders can be marked delivered.");
     if (order.channel === "whatsapp") throw new ConvexError("Payment verification is not configured for this order.");
-    if (order.channel === "online" && order.paymentStatus !== "paid") throw new ConvexError("Payment must be verified before fulfilling this order.");
+    if (order.channel === "online" && !["paid", "partially_refunded"].includes(order.paymentStatus)) throw new ConvexError("Payment must be verified before fulfilling this order.");
     if (order.channel === "cod" && !args.codCollected) throw new ConvexError("Confirm that the COD payment was collected.");
     const now = Date.now();
     await ctx.db.patch(order._id, {
       status: "delivered", deliveredAt: now, codCollected: order.channel === "cod",
       activeCustomerKey: undefined, updatedAt: now,
     });
+    await updateOrderStats(ctx, order, { ...order, status: "delivered", updatedAt: now });
     await ctx.db.insert("auditLogs", {
       actorSubject: deliveryPerson._id, actorRole: "delivery_person", action: "order.status.update",
       resourceType: "order", resourceId: order.orderNumber, outcome: "ready->delivered", createdAt: now,

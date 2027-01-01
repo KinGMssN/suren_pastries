@@ -675,6 +675,21 @@ def test_customer_password_signup_login_and_logout(app, client):
     assert duplicate.status_code == 409
 
 
+def test_customer_signup_validates_name_characters(client):
+    valid = client.post(
+        "/api/customer/signup",
+        json={"phone": "1234567890", "name": "Élodie O’Connor", "password": "customer-password"},
+    )
+    assert valid.status_code == 200
+
+    for phone, name in (("1234567891", "<img src=x>"), ("1234567892", "Jane 2")):
+        response = client.post(
+            "/api/customer/signup",
+            json={"phone": phone, "name": name, "password": "customer-password"},
+        )
+        assert response.status_code == 400
+
+
 def test_customer_password_reset_uses_expiring_sms_code(app, client, monkeypatch):
     with app.app_context():
         customer = Customer(phone="1234567890", name="Reset Customer")
@@ -762,13 +777,13 @@ def test_customer_password_auth_rejects_invalid_input_and_old_otp_routes(client)
     ).status_code == 404
 
 
-def test_custom_cake_page_has_inactive_whatsapp_contact_button(client):
+def test_custom_cake_page_has_active_whatsapp_request_button(client):
     response = client.get("/customized-cake")
     assert response.status_code == 200
-    assert b"Need help with your cake?" in response.data
-    assert b"WhatsApp \xe2\x80\x94 coming soon" in response.data
-    assert b'type="button" disabled' in response.data
-    assert b"Our WhatsApp contact option will be available here soon" not in response.data
+    assert b"Continue in WhatsApp" in response.data
+    assert b'class="cake-button cake-submit" type="submit"' in response.data
+    assert b'aria-label="WhatsApp: scroll to the custom cake order form"' in response.data
+    assert b"coming soon" not in response.data
 
 
 def test_customer_session_only_accesses_its_own_records(app, client):

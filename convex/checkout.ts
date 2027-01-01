@@ -2,6 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { mutation } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireCustomer } from "./authz";
+import { updateOrderStats } from "./orderStats";
 
 const cartLine = v.object({
   item_id: v.number(),
@@ -220,6 +221,9 @@ export const createOrder = mutation({
       createdAt: now,
       updatedAt: now,
     });
+    await updateOrderStats(ctx, undefined, {
+      status: "pending", createdAt: now, updatedAt: now, totalPaise, refundedPaise: 0,
+    });
     for (const line of orderLineSnapshots) {
       await ctx.db.insert("orderItems", {
         orderId,
@@ -325,6 +329,9 @@ export const createCakeRequest = mutation({
       createdAt: now,
       updatedAt: now,
     });
+    await updateOrderStats(ctx, undefined, {
+      status: "pending", createdAt: now, updatedAt: now, totalPaise: 0, refundedPaise: 0,
+    });
     await ctx.db.insert("orderItems", {
       orderId,
       name: "Custom cake request",
@@ -347,12 +354,14 @@ export const confirmCakeQuote = mutation({
     if (order.status !== "accepted" || !order.quotePaise || order.quotePaise < 100) throw new ConvexError("The bakery has not set a quote for this cake yet.");
     if (order.quoteConfirmed) return { ok: true, status: order.status };
     const status = order.channel === "cod" ? "preparing" : "accepted";
+    const updatedAt = Date.now();
     await ctx.db.patch(order._id, {
       quoteConfirmed: true,
       paymentStatus: order.channel === "online" ? "pending" : "not_required",
       status,
-      updatedAt: Date.now(),
+      updatedAt,
     });
+    await updateOrderStats(ctx, order, { ...order, status, updatedAt });
     return { ok: true, status };
   },
 });

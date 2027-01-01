@@ -97,6 +97,7 @@ document.addEventListener('click', (e) => {
     case 'load-more-menu': loadMenuEditor(true); break;
     case 'assign-delivery-person': assignDeliveryPerson(id); break;
     case 'download-dashboard': downloadDashboardData(); break;
+    case 'initialize-order-stats': initializeOrderStats(); break;
     case 'admin-logout': window.SUREN_AUTH?.clerk?.signOut().then(() => { window.location.href = '/admin/login'; }); break;
   }
 });
@@ -119,8 +120,25 @@ document.addEventListener('change', (e) => {
 async function loadDashboard() {
   try {
     const s = await api('/stats');
+    if (s.stats_ready === false) {
+      document.getElementById('stat-revenue').textContent = '—';
+      document.getElementById('stat-revenue-sub').textContent = 'Order totals initializing';
+      document.getElementById('stat-orders').textContent = '—';
+      document.getElementById('stat-orders-sub').textContent = 'Order totals initializing';
+      document.getElementById('stat-pending').textContent = '—';
+      const status = document.getElementById('dashboard-export-status');
+      if (status && s.can_initialize && !status.querySelector('[data-action="initialize-order-stats"]')) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn-sm btn-outline';
+        button.dataset.action = 'initialize-order-stats';
+        button.textContent = 'Start one-time totals backfill';
+        status.append(' ', button);
+      }
+      return;
+    }
     document.getElementById('stat-revenue').textContent = '₹' + s.revenue;
-    document.getElementById('stat-revenue-sub').textContent = s.total_orders + ' orders total';
+    document.getElementById('stat-revenue-sub').textContent = s.total_orders + ' orders · net ₹' + (s.net_revenue ?? s.revenue);
     document.getElementById('stat-orders').textContent = s.total_orders;
     document.getElementById('stat-orders-sub').textContent = s.pending_orders + ' pending';
     document.getElementById('stat-pending').textContent = s.pending_orders;
@@ -133,16 +151,25 @@ async function loadDashboard() {
     } else {
       body.innerHTML = s.recent_orders.map(o => `
         <tr>
-          <td>${o.order_number}</td>
-          <td>${o.customer_name}</td>
+          <td>${escapeHtml(o.order_number)}</td>
+          <td>${escapeHtml(o.customer_name)}</td>
           <td>${o.item_count}</td>
           <td>₹${o.total}</td>
           <td><span class="tstatus ${STATUS_CLASS[o.status]}">${STATUS_LABEL[o.status]}</span></td>
-          <td>${o.created_at}</td>
+          <td>${escapeHtml(o.created_at)}</td>
         </tr>
       `).join('');
     }
   } catch (err) { toast(err.message); }
+}
+
+async function initializeOrderStats() {
+  if (!confirm('Before starting, make a restorable backup of staging data and pause staging orders and payments. Start the one-time totals backfill now?')) return;
+  try {
+    const result = await api('/stats/initialize', { method: 'POST' });
+    toast(result.state === 'ready' ? 'Order totals are ready' : 'Order totals are being initialized');
+    loadDashboard();
+  } catch (err) { toast(err.message || 'Could not initialize order totals'); }
 }
 
 function formatDashboardTimestamp(value) {
@@ -350,9 +377,13 @@ async function viewCakeReference(orderId, orderNumber) {
 }
 
 function escapeHtml(value) {
-  const element = document.createElement('span');
-  element.textContent = String(value ?? '');
-  return element.innerHTML;
+  return String(value ?? '').replace(/[&<>"']/g, char => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  })[char]);
 }
 
 async function updateOrderStatus(id, status, customCake = false) {

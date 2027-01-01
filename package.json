@@ -5,8 +5,10 @@
   "scripts": {
     "build:frontend": "node scripts/build_frontend.mjs",
     "build:pages": "npm run build:frontend && node scripts/build_pages.mjs",
+    "test:admin-xss": "node --test tests/admin-xss.test.mjs",
+    "test:order-stats": "node --experimental-strip-types --test tests/order-stats.test.ts",
     "convex:dev": "convex dev",
-    "convex:deploy:staging": "convex deploy --preview-name suren-pastries-staging",
+    "convex:deploy:staging": "node scripts/deploy_convex_staging.mjs",
     "convex:codegen": "convex codegen",
     "pages:deploy:staging": "wrangler pages deploy dist --project-name suren-pastries-staging --branch staging"
   },
@@ -21,6 +23,6 @@
     "wrangler": "4.172.1"
   },
   "overrides": {
-    "ws": "^8.23.1"
+    "ws": "^8.23.4"
   }
 }
